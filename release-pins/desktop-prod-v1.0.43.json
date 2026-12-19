@@ -1,0 +1,11 @@
+{
+    "version": "1.0.43",
+    "build_run_id": 50474571877,
+    "build_commit": "edbd365fe34fe77cff6b3d856c5a0ff97fa621b2",
+    "installer_sha256": "3428a14acebb01e25a0bae8c076e9be2be8446ceabc829ceae52b257683074ba",
+    "sig_sha256": "5134be3725d1f5c224f71465fc78b41d2028f86e64fa72444608befefbf6c38d",
+    "key_id": "B77999D821F82FD7",
+    "artifact_id": 17304995430,
+    "artifact_digest": "sha256:f7933929e8e4a1eb9df1b73e3fdcf0eae8bbb958eb3a987abc6bcdde050b0d0c",
+    "verified": "2026-12-19 Claude verify: hashes, SHA256SUMS, minisign (ED, key B77999D821F82FD7) and preview manifest OK; timestamp:1797675424\tfile:Breadee_1.0.43_x64-setup.exe"
+}
