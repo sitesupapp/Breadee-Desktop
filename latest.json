@@ -1,0 +1,11 @@
+{
+  "version": "1.0.43",
+  "notes": "Bug fixes and improvements. Partial cash payments: fixed an issue where partial cash payments were not immediately reflected in the cash drawer. Merged orders: merged orders are now correctly identified and excluded from voided-order reports. Multiple add-ons: add-on selections now correctly follow the configured minimum and maximum selection limits.",
+  "pub_date": "2026-12-19T10:20:46Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWEwvZ2gySmw1dC9QS3V0b3NLRzB4dTRmR1VWUWZ0UmYvclNDekhJREd0YUNIdU1FYTZHQ3NkZVdhWUl0VWtDR1VOTlY2ZjJiZFZyTno4aU5MaC8xVEpxZFhlY2NCR2dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njc1NDI0CWZpbGU6QnJlYWRlZV8xLjAuNDNfeDY0LXNldHVwLmV4ZQo4SWxseVU3bFUvb2YxdndRQUlScDRTQ0pFTitjNHVUN2k4VzFVeFo1UG9lVUN3SjRNaFNkZklpRmlqaS8zTDJBNitZWVRtSk1pQnNvSHhGTE5wZzBDdz09Cg==",
+      "url": "https://github.com/sitesupapp/Breadee-Desktop/releases/download/desktop-prod-v1.0.43/Breadee_1.0.43_x64-setup.exe"
+    }
+  }
+}
