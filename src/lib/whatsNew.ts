@@ -10,7 +10,7 @@ import type { GlyphName } from "@/components/Glyph";
  * What's New content changes; the flow reappears once when it no longer matches the
  * stored "seen" version. Kept as its own constant so the gate is explicit and testable.
  */
-export const WHATS_NEW_VERSION = "1.0.42";
+export const WHATS_NEW_VERSION = "1.0.43";
 
 const SEEN_KEY = "whatsNewSeenVersion";
 
@@ -20,6 +20,19 @@ export type WhatsNewPage = { glyph: GlyphName; title: string; body: string; titl
 // One short, business-worded page per shipped POS capability in this release. No
 // developer terminology; icons come from the existing Glyph set.
 export const WHATS_NEW_PAGES: WhatsNewPage[] = [
+  {
+    glyph: "sync",
+    title: "Bug fixes and improvements",
+    titleAr: "إصلاحات وتحسينات",
+    body:
+      "Partial cash payments now show in the cash drawer as soon as they are collected. Merged orders are now correctly identified and no longer counted in voided-order reports. Add-on selections now follow the configured minimum and maximum selection limits.",
+    bodyAr:
+      "أصبحت الدفعات النقدية الجزئية تظهر في درج النقد فور تحصيلها. وأصبحت الطلبات المدمجة تُعرَّف بشكل صحيح ولم تعد تُحتسب ضمن تقارير الطلبات الملغاة. كما أصبحت اختيارات الإضافات تلتزم بالحدّين الأدنى والأقصى المحدَّدين للاختيار.",
+  },
+];
+
+/** 1.0.42 pages, kept for reference (not shown). */
+export const WHATS_NEW_PAGES_1042: WhatsNewPage[] = [
   {
     glyph: "sync",
     title: "Offline tables sync reliably",

@@ -243,16 +243,16 @@ test("there is ONE staging identity: the acceptance installer uses the staging o
 test("What's New: the 1.0.41 Server Off page leads, bilingual, describing exactly this version", () => {
   const whatsNew = read("src", "lib", "whatsNew.ts");
   assert.match(whatsNew, new RegExp(`export const WHATS_NEW_VERSION = "${base.version.replace(/\./g, "\\.")}";`));
-  assert.equal(base.version, "1.0.42");
+  assert.equal(base.version, "1.0.43");
   // The release workflow takes the FIRST title/titleAr/body/bodyAr in the file as the release notes.
   const lit = (key: string) => JSON.parse(new RegExp(`\\b${key}:\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(whatsNew)![1]);
   assert.match(whatsNew, /glyph: "sync"/);
-  // 1.0.61 (1.0.42 candidate) — the offline-tables page leads.
-  assert.equal(lit("title"), "Offline tables sync reliably");
-  assert.equal(lit("titleAr"), "مزامنة موثوقة للطاولات دون اتصال");
-  assert.match(lit("body"), /^A table opened while Breadee's server is off now syncs as soon as the connection returns/);
-  assert.match(lit("body"), /never added to someone else's bill\./);
-  assert.match(lit("bodyAr"), /^أصبحت الطاولة التي تُفتح أثناء توقّف خادم Breadee/);
+  // 1.0.43 — the bug-fixes page leads.
+  assert.equal(lit("title"), "Bug fixes and improvements");
+  assert.equal(lit("titleAr"), "إصلاحات وتحسينات");
+  assert.match(lit("body"), /^Partial cash payments now show in the cash drawer as soon as they are collected\./);
+  assert.match(lit("body"), /minimum and maximum selection limits\./);
+  assert.match(lit("bodyAr"), /^أصبحت الدفعات النقدية الجزئية تظهر في درج النقد/);
   // Business language only in the notes.
   assert.doesNotMatch(lit("body"), /\b(RPC|Supabase|JWT|token|scope|401|42501|auth-js)\b/i);
 });
