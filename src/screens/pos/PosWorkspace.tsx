@@ -63,6 +63,9 @@ import { buildShiftReportLines, itemReductionsFromReport, type ShiftReportDetail
 import { paymentSummary } from "@/lib/pos/paymentBreakdown";
 import { buildReceipt } from "@/lib/receipt";
 import { readOrderReceiptLines, readSettledOrder } from "@/lib/pos/deliverySettlement";
+import { readSavedRate } from "@/lib/pos/savedRate";
+import type { TableBill } from "@/types/tables";
+import { autoPrintRoundSlip, reprintRoundSlip, roundSlipFromBill, type RoundSlipLine } from "@/lib/pos/roundSlip";
 import { isNativeAvailable, listPrinters, printReport } from "@/lib/nativePrinting";
 import { resolvePrintRouteCached } from "@/lib/pos/printRouteResolver";
 import { resolveRouteTarget } from "@/lib/pos/printTarget";
@@ -492,6 +495,8 @@ function PosWorkspaceInner() {
   useEffect(() => {
     const onDrained = () => {
       void refreshOfflineQueue();
+      // 1.0.44 (BUG-02) - payments taken offline have just reached Breadee: re-read the drawer they belong to.
+      void useShift.getState().refreshCashBox().catch(() => undefined);
     };
     window.addEventListener(OFFLINE_DRAINED_EVENT, onDrained);
     return () => window.removeEventListener(OFFLINE_DRAINED_EVENT, onDrained);
@@ -845,6 +850,7 @@ function PosWorkspaceInner() {
             subtotal: order.subtotal ?? order.total_amount ?? 0,
             discount: order.discount_amount,
             total: order.total_amount ?? 0,
+            savedRate: order.exchange_rate ?? null,
             shiftRef: shiftId ? shiftId.slice(0, 8) : null,
             // Read at call time rather than closed over: the table store is
             // declared below this callback, and a name looked up now is the
@@ -1040,6 +1046,46 @@ function PosWorkspaceInner() {
       kitchenStore.present(ticket, status);
     },
     [categoryByItemId, kitchenStore, pos.access, pos.branch.id, pos.branch.name, pos.tenantName, pos.userName, refreshShiftOrders, tenantId, toast],
+  );
+
+  /**
+   * 1.0.44 (FEATURE-02) - the Dine-In round slip, automatic and on request.
+   *
+   * Never awaited by the round: whatever the printer does, the round is already sent. A failure is a notice that
+   * says so and where the slip can be printed again.
+   */
+  const slipFrame = useCallback(
+    () => ({ businessName: pos.tenantName, branchName: pos.branch.name, staffName: pos.userName, at: new Date().toLocaleString() }),
+    [pos.branch.name, pos.tenantName, pos.userName],
+  );
+  const printRoundSlip = useCallback(
+    (round: { roundId: string; orderRef: string; round: string; tableName: string; lines: RoundSlipLine[] }) => {
+      const { roundId, ...content } = round;
+      void autoPrintRoundSlip({
+        roundId,
+        scope: { tenantId, branchId: pos.branch.id },
+        access: pos.access,
+        slip: { ...slipFrame(), ...content },
+      }).then((status) => {
+        if (status.kind !== "failed") return;
+        toast.push({
+          tone: "warning",
+          message: "Round sent. Only its round slip was not printed.",
+          detail: `${status.message} To print it, open the table's bill and press Print slip on that round.`,
+        });
+      });
+    },
+    [pos.access, pos.branch.id, slipFrame, tenantId, toast],
+  );
+  const reprintRound = useCallback(
+    async (input: { bill: TableBill; batch: number; tableName: string }) => {
+      const slip = roundSlipFromBill(input.bill, input.batch, { ...slipFrame(), tableName: input.tableName });
+      if (!slip) return;
+      const status = await reprintRoundSlip({ scope: { tenantId, branchId: pos.branch.id }, access: pos.access, slip });
+      if (status.kind === "sent") toast.push({ tone: "success", message: "Round slip sent to the printer.", detail: status.printer });
+      if (status.kind === "failed") toast.push({ tone: "warning", message: "The round slip was not printed.", detail: status.message });
+    },
+    [pos.access, pos.branch.id, slipFrame, tenantId, toast],
   );
 
   /**
@@ -1365,6 +1411,8 @@ function PosWorkspaceInner() {
     // round and a delivery order get the same document, the same routing and
     // the same duplicate protection as a takeaway order.
     onKitchenBatch: printKitchenFor,
+    onRoundSlip: printRoundSlip,
+    onReprintRoundSlip: reprintRound,
     // Authoritative cash-box re-read after a table payment. Same call takeaway
     // makes; the desktop never adds the cash to the drawer itself.
     refreshCashBox: () => shiftStore.refreshCashBox(),
@@ -1886,6 +1934,8 @@ function PosWorkspaceInner() {
             tenderCurrency: input.currency,
             tenderTotal: tenderTotalFor(total, currency, input.currency, rate ?? null),
             exchangeRate: input.currency !== currency ? (rate ?? null) : null,
+            // The rate held at capture: the same one stamped on this sale and replayed with it.
+            savedRate: rate ?? null,
             lines: receiptLines,
             subtotal: total,
             discount: 0,
@@ -2254,6 +2304,9 @@ function PosWorkspaceInner() {
           tenderCurrency: input.currency,
           rate,
           tenderedInput: input.tendered,
+          // An LBP payment answers with the order's own rate; any other tender does not carry it.
+          savedRate:
+            currency !== "LBP" ? null : input.currency === "LBP" ? result.exchange_rate : await readSavedRate(orderId),
           shiftId,
           at: new Date().toLocaleString(),
         });
@@ -2525,6 +2578,7 @@ function PosWorkspaceInner() {
           branchName: pos.branch.name,
           operatorName: pos.userName,
           primaryCurrency: currency,
+          savedRate: currency === "LBP" ? await readSavedRate(orderId) : null,
           shiftId,
           at: new Date().toLocaleString(),
         });

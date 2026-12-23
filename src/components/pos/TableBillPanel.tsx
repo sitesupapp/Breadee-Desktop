@@ -52,6 +52,13 @@ export type TableBillPanelProps = {
    */
   onPrintBill: () => void;
   printBusy?: boolean;
+  /** 1.0.44 (FEATURE-01) - mark / unmark the table "Check Bill" (orange). A service marker only: it takes no
+   *  payment, submits no round, prints nothing and closes nothing. */
+  checkBill?: { on: boolean; gate: Gate; onToggle: () => void };
+  /** 1.0.44 (FEATURE-02) - print one round's slip again, on purpose. The automatic one never repeats. */
+  onPrintRound?: (batch: number) => void;
+  /** The round whose slip is on its way, so a second tap waits. */
+  printingRound?: number | null;
   /** 1.0.39 (L4/1) — offline orders for this table the server refused before any of them applied. They are
    *  never part of the bill shown here; the operator reviews them in the Sync Center. */
   refusedOfflineOrders?: number;
@@ -191,7 +198,18 @@ export function TableBillPanel(props: TableBillPanelProps) {
               <div key={batch} className="rounded-xl border border-line">
                 <div className="flex items-center justify-between border-b border-line px-3 py-1.5">
                   <span className="text-xs font-extrabold text-ink">{sentRoundLabel(batch)}</span>
-                  <span className="text-[11px] text-sub">
+                  <span className="flex items-center gap-2 text-[11px] text-sub">
+                    {props.onPrintRound && batch > 0 && (
+                      <button
+                        type="button"
+                        className="-my-1.5 min-h-[44px] rounded-lg px-2 text-xs font-bold text-brand disabled:opacity-50"
+                        disabled={props.printingRound != null}
+                        aria-label={`Print slip for round ${batch}`}
+                        onClick={() => props.onPrintRound?.(batch)}
+                      >
+                        {props.printingRound === batch ? "Printing..." : "Print slip"}
+                      </button>
+                    )}
                     {lines.length} line{lines.length === 1 ? "" : "s"}
                     {submittedAt(bill.orders[0]?.created_at ?? null) && batch === bill.batches[0]
                       ? ` · ${submittedAt(bill.orders[0].created_at)}`
@@ -290,6 +308,25 @@ export function TableBillPanel(props: TableBillPanelProps) {
             <Glyph name="kitchen" size={18} />
             Split Bill
           </GatedButton>
+        )}
+
+        {table && bill && bill.orders.length > 0 && props.checkBill && (
+          <div className="mb-2">
+            <GatedButton
+              gate={props.checkBill.gate}
+              variant="outline"
+              size="lg"
+              className="w-full !border-floor-check-border !bg-floor-check !text-floor-check-ink"
+              aria-pressed={props.checkBill.on}
+              onClick={props.checkBill.onToggle}
+            >
+              <Glyph name={props.checkBill.on ? "check" : "print"} size={18} />
+              {props.checkBill.on ? "Check Bill requested (tap to undo)" : "Check Bill"}
+            </GatedButton>
+            {!props.checkBill.gate.allowed && props.checkBill.gate.reason && (
+              <p role="note" className="mt-1 text-[11px] font-semibold text-sub">{props.checkBill.gate.reason}</p>
+            )}
+          </div>
         )}
 
         {/* Secondary actions, paired to save height: Add items (which enters the

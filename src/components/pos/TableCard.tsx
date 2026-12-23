@@ -4,6 +4,7 @@
 // colour alone. The card only shows what `pos_table_map` actually returned: an
 // absent total stays absent rather than being rendered as a confident 0.00.
 
+import type { ReactNode } from "react";
 import { cn } from "@/components/ui";
 import { Glyph, type GlyphName } from "@/components/Glyph";
 import { formatMoney } from "@/lib/currency";
@@ -22,18 +23,30 @@ export const TABLE_CARD_MIN_HEIGHT = 110;
  * table's state survives a monochrome screen, a colour-blind operator and a
  * theme whose palette is nothing like Classic Green's.
  *
- * A table with a bill on it is drawn in the BRAND, which is what the approved
- * design shows and is also the honest emphasis: a table with money on it is the
- * one the cashier is looking for.
+ * 1.0.44 (owner decision) - GREEN Free, RED Occupied, ORANGE Check Bill, from the
+ * fixed `floor` tokens, so the List, the Floor Map and Open Tables agree on every
+ * theme. A mixed-currency table keeps its own word and warning.
  */
 const STATE_STYLE: Record<TableCardState, { label: string; icon: GlyphName; ring: string; badge: string }> = {
-  available: { label: "Free", icon: "seats", ring: "border-line bg-white", badge: "bg-slate-100 text-slate-700" },
-  occupied: { label: "Occupied", icon: "user", ring: "border-amber-300 bg-amber-50/60", badge: "bg-amber-100 text-amber-800" },
-  active_bill: { label: "Open bill", icon: "pay", ring: "border-brand bg-brand-soft/40", badge: "bg-brand-soft text-brand-dark" },
+  available: { label: "Free", icon: "seats", ring: "border-floor-free-border bg-floor-free/50", badge: "bg-floor-free text-floor-free-ink" },
+  occupied: { label: "Occupied", icon: "user", ring: "border-floor-occupied-border bg-floor-occupied/50", badge: "bg-floor-occupied text-floor-occupied-ink" },
+  active_bill: { label: "Occupied", icon: "pay", ring: "border-floor-occupied-border bg-floor-occupied/50", badge: "bg-floor-occupied text-floor-occupied-ink" },
+  check_bill: { label: "Check Bill", icon: "print", ring: "border-floor-check-border bg-floor-check/60", badge: "bg-floor-check text-floor-check-ink" },
   mixed_currency: { label: "Mixed currency", icon: "info", ring: "border-red-300 bg-red-50/70", badge: "bg-red-100 text-red-800" },
   reserved: { label: "Reserved", icon: "clock", ring: "border-sky-200 bg-sky-50/40", badge: "bg-sky-100 text-sky-800" },
   unknown: { label: "Unknown", icon: "info", ring: "border-line bg-white", badge: "bg-slate-100 text-slate-600" },
 };
+
+/** The state pill the other table surfaces show, so a state has one word and one colour everywhere. */
+export function TableStateBadge({ state, children }: { state: TableCardState; children?: ReactNode }) {
+  const style = STATE_STYLE[state];
+  return (
+    <span className={cn("inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold", style.badge)}>
+      <Glyph name={style.icon} size={12} />
+      {children ?? style.label}
+    </span>
+  );
+}
 
 export function TableCard({
   table,

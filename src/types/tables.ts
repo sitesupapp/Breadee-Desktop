@@ -67,6 +67,9 @@ export type TableSummary = {
    *  never got migration 20261013200551), so `pos_entity_version` is the parser's placeholder 0 and must
    *  never be sent as a CAS token. Undefined (fixtures / older callers) means the version is real. */
   pos_entity_version_known?: boolean;
+  /** 1.0.44 (FEATURE-01) — DISPLAY ONLY: this terminal marked the table's open bill "Check Bill"
+   *  (`state/checkBill`). Never set by the server and never read by a money path. */
+  check_bill?: boolean;
 };
 
 /** The full `pos_table_map` response, including its aggregate counters. */
@@ -112,6 +115,9 @@ export type BillLine = {
   /** Server-assigned round number. Never computed here. */
   batch_no: number;
   modifiers: SelectedModifier[];
+  /** 1.0.44 — menu ingredients removed on this line (`customization_json.removed_menu_ingredients`), so more of
+   *  the same item is ordered with the same removals. Absent when none / not read. */
+  removed_ingredients?: string[];
   /** 1.0.40 (BUG 01) — quantity of this line already settled by PAID split settlements (server allocations).
    *  Absent (= 0) on bills built without the settlement read (offline projections, hand-built tests). */
   paid_quantity?: number;
@@ -204,6 +210,8 @@ export type TableCardState =
   | "available"
   | "occupied"
   | "active_bill"
+  /** 1.0.44 — an open bill the guests asked for; a marker of this terminal, see `check_bill`. */
+  | "check_bill"
   | "mixed_currency"
   | "reserved"
   | "unknown";

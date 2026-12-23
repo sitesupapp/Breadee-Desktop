@@ -612,7 +612,7 @@ export async function readSettledOrder(orderId: string): Promise<OpenDeliveryOrd
   const { data, error } = await supabase
     .from("pos_orders")
     .select(
-      "id, order_number, status, payment_status, subtotal, delivery_fee, total_amount, primary_currency_snapshot, customer_id, address_id, notes, created_at",
+      "id, order_number, status, payment_status, subtotal, delivery_fee, total_amount, primary_currency_snapshot, usd_to_lbp_rate_snapshot, customer_id, address_id, notes, created_at",
     )
     .eq("id", orderId)
     .maybeSingle();
@@ -629,6 +629,7 @@ export async function readSettledOrder(orderId: string): Promise<OpenDeliveryOrd
     delivery_fee: r.delivery_fee == null ? null : num(r.delivery_fee),
     total_amount: r.total_amount == null ? null : num(r.total_amount),
     currency: strOrNull(r.primary_currency_snapshot),
+    exchange_rate: numOrNull(r.usd_to_lbp_rate_snapshot),
     customer_id: strOrNull(r.customer_id),
     address_id: strOrNull(r.address_id),
     notes: strOrNull(r.notes),

@@ -28,6 +28,8 @@ import { Badge, Button, Card, EmptyState, ErrorState, Skeleton, cn } from "@/com
 import { Switch } from "@/components/Switch";
 import { QrSymbol } from "@/components/pos/QrSymbol";
 import { usePosContext } from "@/state/pos";
+import { useSession } from "@/state/session";
+import { hasValidRate } from "@/lib/currency";
 import { sampleReceipt } from "@/lib/receipt";
 import { ReceiptPaper } from "@/screens/pos/ReceiptPreview";
 import { KitchenTicketPaper } from "@/screens/pos/KitchenTicketPreview";
@@ -101,6 +103,7 @@ type TestState =
 
 export function ReceiptDesign() {
   const pos = usePosContext();
+  const currency = useSession((s) => s.currency);
   const tenantId = pos.tenantId;
   const branchId = pos.branch.id;
   const gate = canManageReceiptSettings(pos.access.permissions);
@@ -155,6 +158,17 @@ export function ReceiptDesign() {
     if (!design || !draftCustomer || !draftKitchen) return null;
     return { ...design, customer: draftCustomer, kitchen: draftKitchen };
   }, [design, draftCustomer, draftKitchen]);
+
+  // 1.0.44 - the sample is in USD, which has no USD line to show. An LBP business that ticks "Show Total in USD"
+  // sees an LBP sample at its own rate instead, so the preview and the test print show what the tick does.
+  const wantsUsdTotal = draftCustomer?.blocks.some((b) => b.key === "total_usd" && b.show) === true;
+  const sample = useMemo(
+    () =>
+      wantsUsdTotal && currency.primary === "LBP" && hasValidRate(currency.rate)
+        ? sampleReceipt(pos.tenantName, "LBP", currency.rate)
+        : sampleReceipt(pos.tenantName, "USD"),
+    [wantsUsdTotal, currency, pos.tenantName],
+  );
 
   const dirty =
     !!design &&
@@ -238,7 +252,7 @@ export function ReceiptDesign() {
             paperWidth: target.paperWidth,
             copies: 1,
             receipt: {
-              ...sampleReceipt(pos.tenantName, "USD"),
+              ...sample,
               // The banner is part of the document, not a caption on the screen.
               orderType: "TEST PRINT",
               orderNumber: "TEST-0001",
@@ -259,7 +273,7 @@ export function ReceiptDesign() {
           });
     if (result.ok) setTest({ kind: "done", outcome: result.value });
     else setTest({ kind: "failed", message: (result.error as NativePrintError).message });
-  }, [test, pos.tenantName, previewDesign, qr]);
+  }, [test, pos.tenantName, previewDesign, qr, sample]);
 
   if (!tenantId) {
     return (
@@ -502,7 +516,7 @@ export function ReceiptDesign() {
           <div className="mt-3 rounded-xl bg-slate-100 p-4">
             {tab === "customer" ? (
               <ReceiptPaper
-                data={sampleReceipt(pos.tenantName, pos.branch.id ? "USD" : "USD")}
+                data={sample}
                 render={customerRenderOptions({ design: previewDesign, qr })}
               />
             ) : (

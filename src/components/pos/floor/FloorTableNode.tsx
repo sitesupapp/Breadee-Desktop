@@ -1,10 +1,8 @@
 // One table on the Service Floor Map — the approved Option-D visual language.
 //
-// FREE: neutral white surface, soft neutral border, name strongest, seats
-//   secondary. ACTIVE (open bill): pale blush surface, soft coral border, dark
-//   ink, a currency-neutral receipt marker and elapsed time — never the brand
-//   green, never destructive red, and never the bill TOTAL (the panel is the
-//   detail surface). SELECTED: an independent navy ring that composes on top of
+// 1.0.44 (owner decision): FREE is green, OCCUPIED is red with a currency-neutral
+//   receipt marker and elapsed time, CHECK BILL is orange and says so — never the
+//   bill TOTAL (the panel is the detail surface). SELECTED: an independent navy ring that composes on top of
 //   any status without repainting it; keyboard FOCUS is a lighter navy ring, so
 //   focus and selection stay visually distinct.
 //
@@ -41,16 +39,29 @@ export function FloorTableNode({
   const { element, state } = model;
   const radius = Math.min(element.w, element.h) * shapeRadiusFraction(element.shape);
 
-  // Status treatment. Free and reserved lean on themed neutrals; the open bill is
-  // the one operational highlight, in the fixed Option-D blush/coral.
+  // Status treatment, from the fixed `floor` tokens the List and Open Tables also use.
+  const open = state === "active_bill" || state === "occupied" || state === "mixed_currency";
   const surface =
     model.missing
       ? "border-line bg-slate-100 text-sub"
-      : state === "active_bill" || state === "occupied" || state === "mixed_currency"
-        ? "border-floor-active-border bg-floor-active text-floor-active-ink"
-        : state === "reserved"
-          ? "border-amber-300 bg-amber-50 text-ink"
-          : "border-line bg-white text-ink";
+      : open
+        ? "border-floor-occupied-border bg-floor-occupied text-floor-occupied-ink"
+        : state === "check_bill"
+          ? "border-floor-check-border bg-floor-check text-floor-check-ink"
+          : state === "reserved"
+            ? "border-sky-300 bg-sky-50 text-ink"
+            : state === "available"
+              ? "border-floor-free-border bg-floor-free text-floor-free-ink"
+              : "border-line bg-white text-ink";
+  const stateWord = {
+    available: "free",
+    occupied: "occupied",
+    active_bill: "occupied",
+    check_bill: "check bill",
+    mixed_currency: "occupied, mixed currency",
+    reserved: "reserved",
+    unknown: "state unknown",
+  }[state];
 
   const showSecondary = density !== "far";
   const nameSize = density === "close" ? "text-base" : density === "far" ? "text-[13px]" : "text-sm";
@@ -62,7 +73,7 @@ export function FloorTableNode({
 
   const ariaLabel = [
     model.name,
-    model.missing ? "unavailable" : state === "active_bill" || state === "occupied" ? "open bill" : "free",
+    model.missing ? "unavailable" : stateWord,
     model.mergedSources.length > 0 ? `merged with ${model.mergedSources.join(", ")}` : null,
     model.seats != null ? `${model.seats} seats` : null,
     model.elapsedLabel ? `open ${model.elapsedLabel}` : null,
@@ -96,7 +107,17 @@ export function FloorTableNode({
       <span className={cn("max-w-full truncate font-extrabold", nameSize)}>{model.name}</span>
       {showSecondary && !model.missing && (
         <span className="flex items-center justify-center gap-1 text-[11px] font-semibold opacity-80">
-          {state === "active_bill" || state === "occupied" ? (
+          {state === "check_bill" ? (
+            <>
+              <Glyph name="print" size={12} />
+              <span className="truncate">Check Bill</span>
+            </>
+          ) : state === "mixed_currency" ? (
+            <>
+              <Glyph name="info" size={12} />
+              <span className="truncate">Mixed</span>
+            </>
+          ) : open ? (
             <>
               {/* Currency-neutral receipt marker — never a "$" and never the total. */}
               <Glyph name="pay" size={12} />

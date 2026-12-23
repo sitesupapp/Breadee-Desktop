@@ -16,7 +16,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Badge, Button, Input, cn } from "@/components/ui";
 import { Modal } from "@/components/overlays";
 import { formatMoney } from "@/lib/currency";
-import { elapsedMinutes, formatElapsed } from "@/lib/pos/tables";
+import { TableStateBadge } from "@/components/pos/TableCard";
+import { elapsedMinutes, formatElapsed, tableCardState } from "@/lib/pos/tables";
 import { tableCardAmount } from "@/lib/pos/tableBill";
 import {
   canSortByHighest,
@@ -177,6 +178,7 @@ export function OpenTablesModal(props: {
               <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-sub">
                 <tr>
                   <th className="px-2 py-2">Table</th>
+                  <th className="px-2 py-2">Status</th>
                   <th className="px-2 py-2">Section</th>
                   <th className="px-2 py-2">Order #</th>
                   <th className="px-2 py-2">Open for</th>
@@ -187,21 +189,21 @@ export function OpenTablesModal(props: {
               <tbody>
                 {props.loading && open.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-2 py-6 text-center text-sub">
+                    <td colSpan={7} className="px-2 py-6 text-center text-sub">
                       Loading open tables...
                     </td>
                   </tr>
                 )}
                 {showEmpty && (
                   <tr>
-                    <td colSpan={6} className="px-2 py-6 text-center text-sub">
+                    <td colSpan={7} className="px-2 py-6 text-center text-sub">
                       All tables are settled.
                     </td>
                   </tr>
                 )}
                 {!props.loading && open.length > 0 && rows.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-2 py-6 text-center text-sub">
+                    <td colSpan={7} className="px-2 py-6 text-center text-sub">
                       No open table matches your search.
                     </td>
                   </tr>
@@ -224,6 +226,9 @@ export function OpenTablesModal(props: {
                       }}
                     >
                       <td className="px-2 py-2 font-bold text-ink">{t.name}</td>
+                      <td className="px-2 py-2">
+                        <TableStateBadge state={tableCardState(t)} />
+                      </td>
                       <td className="px-2 py-2 text-sub">{section ?? "—"}</td>
                       <td className="px-2 py-2 text-sub">{t.order_number ? `#${t.order_number}` : "—"}</td>
                       <td className="px-2 py-2 text-sub">{elapsed ?? "—"}</td>

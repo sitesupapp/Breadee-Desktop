@@ -596,6 +596,7 @@ mod tests {
             discount: 0.0,
             delivery_fee: None,
             total: 7.0,
+            total_usd: None,
             payment_status: None,
             paid_amount: None,
             balance_due: None,
@@ -854,6 +855,7 @@ mod tests {
                     kind: super::super::report::ReportLineKind::Body,
                 })
                 .collect(),
+            cut_clearance: false,
         };
         let steps = Rc::new(RefCell::new(Vec::new()));
         let s = Rc::clone(&steps);
@@ -873,7 +875,7 @@ mod tests {
 
     #[test]
     fn an_invalid_report_never_opens_a_device() {
-        let doc = super::super::report::ReportDoc { title: "R".into(), lines: vec![] };
+        let doc = super::super::report::ReportDoc { title: "R".into(), lines: vec![], cut_clearance: false };
         let steps = Rc::new(RefCell::new(Vec::new()));
         let s = Rc::clone(&steps);
         let result = print_report(

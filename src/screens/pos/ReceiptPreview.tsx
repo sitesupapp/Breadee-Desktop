@@ -17,7 +17,7 @@
 // modal, so a spooler problem cannot roll back, retry or duplicate a sale.
 
 import { useCallback, useEffect, useState } from "react";
-import type { ReceiptData } from "@/lib/receipt";
+import { receiptUsdTotal, type ReceiptData } from "@/lib/receipt";
 import { formatMoney } from "@/lib/currency";
 import { Badge, Button, GatedButton } from "@/components/ui";
 import { Modal } from "@/components/overlays";
@@ -72,6 +72,8 @@ export function ReceiptPaper({ data, render }: { data: ReceiptData; render?: Rec
   // Unknown shows the status alone, never a guessed method. Mirrors the native
   // thermal renderer (src-tauri/.../receipt.rs) exactly so paper == screen.
   const methodSuffix = data.method && data.method.trim() ? ` - ${data.method.trim()}` : "";
+  // 1.0.44 (FEATURE-03) - only when the template NAMES it: `show` would also say yes when there is no template.
+  const usdTotal = render?.sections?.includes("total_usd") ? receiptUsdTotal(data) : null;
   return (
     <div className="mx-auto w-[320px] rounded-lg border border-paper-line bg-paper p-4 font-mono text-[12px] leading-tight text-paper-ink">
       <div className="text-center">
@@ -173,6 +175,12 @@ export function ReceiptPaper({ data, render }: { data: ReceiptData; render?: Rec
         <div className="mt-1 flex justify-between text-sm font-bold">
           <span>Total</span>
           <span>{formatMoney(data.total, data.currency)}</span>
+        </div>
+      )}
+      {usdTotal != null && (
+        <div className="flex justify-between">
+          <span>Total in USD</span>
+          <span>{formatMoney(usdTotal, "USD")}</span>
         </div>
       )}
 

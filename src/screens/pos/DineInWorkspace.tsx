@@ -36,6 +36,10 @@ import { findPartlyPaidLine } from "@/lib/pos/tableBill";
 import { canClearTable, canCloseTable, canEditOrders, canManageFloor, canMergeTables, canMoveTable, canOpenTable, canSplitBill, canViewFloor } from "@/lib/pos/access";
 import { buildChangeModifiersPayload, buildSetQuantityPayload, editOrderLine } from "@/lib/pos/orders";
 import { modifierChangeRemovesComponents } from "@/lib/pos/editReason";
+import { pendingDemandFor, planSentLineChange } from "@/lib/pos/pendingDemand";
+import { offlineRoundIdentity, type RoundSlipLine } from "@/lib/pos/roundSlip";
+import { canCheckBill, useCheckBill, withCheckBill } from "@/state/checkBill";
+import { clearSplitAttempt, splitAttemptOpId } from "@/lib/pos/splitAttempt";
 import { autoPrintReductionReceipt } from "@/lib/pos/autoPrintRun";
 import { buildReductionReceipt } from "@/lib/pos/reductionReceipt";
 import { SplitBillPanel } from "@/components/pos/SplitBillPanel";
@@ -53,7 +57,7 @@ import { ModifierDialog } from "@/components/pos/ModifierDialog";
 import { EditReasonDialog } from "@/components/pos/EditReasonDialog";
 import { groupsForItem } from "@/lib/pos/modifiers";
 import type { ItemOptionsResult } from "@/lib/pos/itemOptions";
-import type { MenuItem, ModifierOption } from "@/types/pos";
+import type { MenuItem, ModifierOption, SelectedModifier } from "@/types/pos";
 import { ServiceFloor } from "@/components/pos/floor/ServiceFloor";
 import { FloorDesigner } from "@/components/pos/floor/designer/FloorDesigner";
 import { MapListToggle, type DineInFloorView } from "@/components/pos/floor/MapListToggle";
@@ -120,7 +124,6 @@ import {
   type DineinScope,
   openTableOffline,
   stageUnsentDraftLines,
-  additionalRoundLineFor,
   sendRoundOffline,
   draftLineFromCart,
   getDineDraftForTable,
@@ -192,6 +195,11 @@ export type DineInWorkspace = {
   requestPay: () => void;
 };
 
+/** A submitted line as its round slip shows it: no price ever goes with it. */
+function slipLine(l: CartLine): RoundSlipLine {
+  return { name: l.name, qty: l.quantity, modifiers: l.modifiers.map((m) => ({ name: m.name, quantity: m.quantity })), note: l.kitchen_note };
+}
+
 export function useDineInWorkspace(input: {
   pos: PosContext;
   hasOpenShift: boolean;
@@ -254,6 +262,14 @@ export function useDineInWorkspace(input: {
     orderNote?: string | null;
     lines: KitchenSourceLine[];
   }) => Promise<void>;
+  /**
+   * 1.0.44 (FEATURE-02) - the slip of ONE submitted round, beside its kitchen ticket and never instead of it.
+   * Called only after the round was accepted, or stored on this device; it reports its own failures and cannot
+   * fail the round. `roundId` is the operation the round was submitted with.
+   */
+  onRoundSlip: (input: { roundId: string; orderRef: string; round: string; tableName: string; lines: RoundSlipLine[] }) => void;
+  /** Print the slip of a round already on the bill again. */
+  onReprintRoundSlip: (input: { bill: TableBill; batch: number; tableName: string }) => Promise<void>;
   /** Authoritative cash-box re-read. The desktop never increments it locally. */
   refreshCashBox: () => Promise<void>;
 }): DineInWorkspace {
@@ -319,6 +335,8 @@ export function useDineInWorkspace(input: {
   // Separate latch from open-table: sending a round and opening a table are
   // different operations and must not block one another.
   const roundInFlight = useRef(false);
+  // 1.0.44 (BUG-02) - two presses of Pay in one tick must not both start a split payment.
+  const splitInFlight = useRef(false);
 
   // --- Level 2C table operations ----------------------------------------------
   // Which confirmation is open, if any. One piece of state rather than three
@@ -412,10 +430,15 @@ export function useDineInWorkspace(input: {
   // kept for review in the Sync Center): table → number of such orders.
   const [refusedOrders, setRefusedOrders] = useState<Map<string, number>>(new Map());
   const projScopeKey = useRef<string | null>(null);
+  // 1.0.44 - the loaded floor rows `opTotals` was worked out for. Until it matches, the floor on screen may miss
+  // this device's own work, and a table that only looks free must not lose its Check Bill mark.
+  const [projectedFor, setProjectedFor] = useState<TableSummary[] | null>(null);
   useEffect(() => {
     let live = true;
+    const rows = tables.map.tables;
     if (!input.offlineScope) {
       projScopeKey.current = null;
+      setProjectedFor(rows);
       setOpTotals(new Map());
       setSyncingSettle(new Set());
       setAttentionSettle(new Set());
@@ -451,12 +474,18 @@ export function useDineInWorkspace(input: {
         setRefusedOrders(refused);
       }
       if (work && work.touched.size === 0) {
-        if (live) setOpTotals(new Map());
+        if (live) {
+          setOpTotals(new Map());
+          setProjectedFor(rows);
+        }
         return;
       }
       // 1.0.38 — the map's read-START time: a FREE table's synced work is inside that closed server state.
       const m = await getOperationalTableTotals(scope, tables.map.tables, work?.touched, tables.lastLoadedAt);
-      if (live) setOpTotals(m);
+      if (live) {
+        setOpTotals(m);
+        setProjectedFor(rows);
+      }
     })().catch(() => {
       if (live) {
         setOpTotals(new Map());
@@ -471,10 +500,27 @@ export function useDineInWorkspace(input: {
       live = false;
     };
   }, [offlineProjOn, input.offlineScope, tables.map.tables, tables.lastLoadedAt, projRev]);
-  const displayMap = useMemo(
+  const projectedMap = useMemo(
     () => (opTotals.size > 0 ? { ...tables.map, tables: overlayTableTotals(tables.map.tables, opTotals) } : tables.map),
     [opTotals, tables.map],
   );
+  // 1.0.44 (FEATURE-01) - Check Bill rides on the SAME rows every table surface already reads. Anything unsent for
+  // a table takes it off at once (still nothing is submitted), and each loaded floor is checked against the marks.
+  const checkBillMarks = useCheckBill((s) => s.marks);
+  useEffect(() => useCheckBill.getState().use(ctx), [ctx]);
+  const pendingTableId = cart.owner?.kind === "table" && input.cartLines.length > 0 ? cart.owner.tableId : null;
+  useEffect(() => {
+    if (pendingTableId) useCheckBill.getState().clear(pendingTableId);
+  }, [pendingTableId, checkBillMarks]);
+  useEffect(() => {
+    if (tables.lastLoadedAt == null) return; // no floor loaded yet (live or cached)
+    if (projectedFor !== tables.map.tables || tables.context.branchId !== ctx.branchId || tables.context.tenantId !== ctx.tenantId) return;
+    useCheckBill.getState().reconcile(projectedMap.tables);
+  }, [projectedMap, projectedFor, tables.map.tables, tables.lastLoadedAt, tables.context, ctx]);
+  const displayMap = useMemo(() => {
+    const rows = withCheckBill(projectedMap.tables, checkBillMarks, pendingTableId);
+    return rows === projectedMap.tables ? projectedMap : { ...projectedMap, tables: rows };
+  }, [projectedMap, checkBillMarks, pendingTableId]);
 
   // rc.13 — after every reconnect drain, re-read the canonical floor: the work that just replayed is now
   // the server's truth (never a stale pre-sync map on screen).
@@ -756,6 +802,8 @@ export function useDineInWorkspace(input: {
             if (notOurs) throw new Error(notOurs);
             const r = await captureMoveTableOffline({ scope, from: fromRow, to: toRow, mapLoadedAt: tables.lastLoadedAt });
             if (!r.ok) throw new Error(r.reason);
+            useCart.getState().rehomeTable([fromRow.id], destinationId); // 1.0.44 - an unsent round follows its bill
+            useCheckBill.getState().move(fromRow.id, destinationId);
             bumpProj();
             setFocusedId(destinationId);
             void tables.select(destinationId, ctx);
@@ -777,7 +825,9 @@ export function useDineInWorkspace(input: {
           // 1.0.38 (PERF R1) — re-check the shared store before the server path (nothing sent if lost).
           const lost = await serverPathLost();
           if (lost) throw new Error(lost);
-          return moveOutcomeMessage(await moveTable({ fromTableId: selected.id, toTableId: destinationId }), from, to);
+          const moved = await moveTable({ fromTableId: selected.id, toTableId: destinationId });
+          useCart.getState().rehomeTable([selected.id], destinationId); // 1.0.44 - an unsent round follows its bill
+          return moveOutcomeMessage(moved, from, to);
         },
         // Follow the bill: the operator's attention belongs where the money went.
         { selectAfter: destinationId },
@@ -831,6 +881,7 @@ export function useDineInWorkspace(input: {
             }
             const r = await captureMergeTablesOffline({ scope, primary: primaryRow, sources: sourceRows, mapLoadedAt: tables.lastLoadedAt });
             if (!r.ok) throw new Error(r.reason);
+            useCart.getState().rehomeTable(sourceTableIds, primaryRow.id); // 1.0.44 - as for a move
             bumpProj();
             const due = r.outstanding != null && selected.currency ? ` Outstanding ${formatMoney(r.outstanding, selected.currency)}.` : "";
             return `Merged ${sourceRows.length} table${sourceRows.length === 1 ? "" : "s"} into ${primaryName} offline — it syncs when you reconnect.${due}`;
@@ -879,6 +930,7 @@ export function useDineInWorkspace(input: {
         }
         // Attempt resolved — a later merge of the same tables mints a fresh id.
         mergeOpId.current = null;
+        useCart.getState().rehomeTable(sourceTableIds, selected.id); // 1.0.44 - as for a move
         return `Merged ${r.sources_merged} table${r.sources_merged === 1 ? "" : "s"} into ${primaryName}.`;
       });
     },
@@ -1222,13 +1274,24 @@ export function useDineInWorkspace(input: {
           currentShift: liveShift && input.shiftId === liveShift.id ? { id: liveShift.id, openedAt: liveShift.opened_at ?? null } : null,
         });
         const round = updated.rounds[updated.rounds.length - 1];
+        // 1.0.44 - the round's number ON THE BILL (Breadee's rounds first, then this device's). Through 1.0.43 the
+        // ticket carried this device's own count, so the first offline round of a table opened online was labelled
+        // "Round 1" again and its kitchen ticket was dropped as a repeat of the online round 1.
+        const rawTable = tables.map.tables.find((t) => t.id === selected.id) ?? selected;
+        const after = await getOperationalTableBill(input.offlineScope, rawTable).catch(() => null);
+        const identity = offlineRoundIdentity({
+          bill: after?.bill ?? null,
+          lineIds: round?.line_ids ?? [],
+          sessionId: draft.local_session_id,
+          seq: round?.seq ?? 1,
+        });
         // Local kitchen print — independent of server sync; failure never reverses the round.
         try {
           await input.onKitchenBatch({
             source: "dine_in",
             orderId: updated.canonical_order_id ?? draft.local_session_id,
             orderNumber: round ? `Round ${round.seq}` : "OFFLINE",
-            batchNo: round?.seq ?? null,
+            batchNo: round ? identity.batchNo : null,
             tableName: selected.name,
             lines: submitted.map((l) => ({
               name: l.name,
@@ -1241,6 +1304,9 @@ export function useDineInWorkspace(input: {
           if (round) await setRoundPrintState(updated.local_session_id, round.round_local_id, "printed");
         } catch {
           if (round) await setRoundPrintState(updated.local_session_id, round.round_local_id, "print_failed");
+        }
+        if (round) {
+          input.onRoundSlip({ roundId: round.operation_id, orderRef: identity.orderRef, round: identity.round, tableName: selected.name, lines: submitted.map(slipLine) });
         }
         useCart.getState().reset(); // clear ONLY after the durable capture succeeded
         bumpProj();
@@ -1307,6 +1373,15 @@ export function useDineInWorkspace(input: {
           menuItemId: l.menu_item_id,
         })),
       });
+      // A retry of a round Breadee already had arrives here too: it carries the same operation id, so its slip
+      // prints if the first attempt never got this far, and is skipped if it did.
+      input.onRoundSlip({
+        roundId: opId,
+        orderRef: outcome.result.order_number,
+        round: outcome.result.batch_no != null ? String(outcome.result.batch_no) : "-",
+        tableName: selected.name,
+        lines: submitted.map(slipLine),
+      });
     } catch (e) {
       // The round survives, unchanged, with the same operation id.
       const c = classifyError(e);
@@ -1320,62 +1395,46 @@ export function useDineInWorkspace(input: {
       setRoundBusy(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, submitGate.allowed, roundCtx, ctx, input.menu, toast, offlineCapture, input.offlineScope, input.currency, input.onKitchenBatch, tables.map, bumpProj, serverPathLost, offlineSessionForSelected]);
+  }, [selected, submitGate.allowed, roundCtx, ctx, input.menu, toast, offlineCapture, input.offlineScope, input.currency, input.onKitchenBatch, input.onRoundSlip, tables.map, bumpProj, serverPathLost, offlineSessionForSelected]);
 
   /**
-   * 1.0.38 (native Bug 5) — OFFLINE quantity INCREASE of a sent line = a NEW round with the extra quantity
-   * (lib/offline/dineinOffline additionalRoundLineFor): the sent round stays immutable, the extra is new
-   * kitchen + inventory demand captured exactly once (the round's own client_op_id), and no bill version is
-   * needed — so it works on any table Add Items works on (incl. after an unsynced Move / Merge). Same gate
-   * as Add Items; one click = one round (in-flight latch shared with Send), never a toast storm.
+   * 1.0.44 (BUG-01) - MORE of an already sent item is new demand, online and offline alike: it goes into this
+   * table's unsent round, beside anything added from the menu, and leaves only through Submit round. Nothing is
+   * sent, printed or saved to the bill here. Same gate as Add Items.
+   *
+   * Through 1.0.43 the extra was submitted on the spot (online by the server's line edit, offline as a round of
+   * its own), so the kitchen received a round nobody had submitted.
    */
-  const sendExtraQuantityOffline = useCallback(
-    async (line: BillLine, extra: number) => {
-      if (!input.offlineScope || !selected || roundInFlight.current) return;
+  const queueExtra = useCallback(
+    async (line: BillLine, extra: number, modifiers?: SelectedModifier[]) => {
+      if (!selected) return;
+      if (roundInFlight.current) {
+        toast.push({ tone: "info", message: "The round is being sent. Add more once it is done." });
+        return;
+      }
       if (!addItemsGate.allowed) {
         toast.push({ tone: "warning", message: addItemsGate.reason ?? "Items can't be added to this bill right now." });
         return;
       }
-      roundInFlight.current = true;
-      setEditingLineId(line.id);
-      try {
-        const draft = await offlineSessionForSelected();
-        if (!draft) return;
-        const sentLocal = draft.lines.find((l) => l.line_id === line.id && l.sent_round !== null) ?? null;
-        const extraLine = additionalRoundLineFor(line, extra, sentLocal);
-        if (!extraLine) {
-          toast.push({ tone: "warning", message: "This item was sent before this device went offline. Add it again from the menu, or reconnect to change it." });
-          return;
-        }
-        await stageUnsentDraftLines(draft.local_session_id, [extraLine]);
-        const liveShift = useShift.getState().shift;
-        const updated = await sendRoundOffline(draft.local_session_id, {
-          currentShift: liveShift && input.shiftId === liveShift.id ? { id: liveShift.id, openedAt: liveShift.opened_at ?? null } : null,
-        });
-        const round = updated.rounds[updated.rounds.length - 1];
-        try {
-          await input.onKitchenBatch({
-            source: "dine_in",
-            orderId: updated.canonical_order_id ?? draft.local_session_id,
-            orderNumber: round ? `Round ${round.seq}` : "OFFLINE",
-            batchNo: round?.seq ?? null,
-            tableName: selected.name,
-            lines: [{ name: line.name, qty: extra, modifiers: line.modifiers.map((m) => ({ name: m.name, quantity: m.quantity })), note: line.kitchen_note, menuItemId: line.menu_item_id }],
-          });
-          if (round) await setRoundPrintState(updated.local_session_id, round.round_local_id, "printed");
-        } catch {
-          if (round) await setRoundPrintState(updated.local_session_id, round.round_local_id, "print_failed");
-        }
-        bumpProj();
-        toast.push({ tone: "success", message: `Added ${extra} more ${line.name} (offline)`, detail: "Sent to the kitchen as a new round — it syncs when you reconnect." });
-      } catch (e) {
-        toast.push({ tone: "warning", message: "The extra quantity could not be saved offline.", detail: classifyError(e).message });
-      } finally {
-        roundInFlight.current = false;
-        setEditingLineId(null);
+      // A line this device sent offline keeps its ingredient removals on the local session, not on the bill view.
+      const session = offlineCapture && input.offlineScope ? await getDineDraftForTable(input.offlineScope, selected.id).catch(() => null) : null;
+      const demand = pendingDemandFor(line, extra, {
+        modifiers,
+        sentDraftLine: session?.lines.find((l) => l.line_id === line.id && l.sent_round !== null) ?? null,
+      });
+      if (!demand) {
+        toast.push({ tone: "warning", message: `${line.name} can't be repeated from the bill.`, detail: "Add it again from the menu." });
+        return;
       }
+      if (roundInFlight.current || !cart.claim({ kind: "table", tableId: selected.id })) {
+        toast.push({ tone: "warning", message: `${extra} more ${line.name} was not added.`, detail: "Another order is still being prepared. Finish it, then add this again." });
+        return;
+      }
+      cart.addLine(demand);
+      setView("add_items");
     },
-    [input.offlineScope, input.shiftId, input.onKitchenBatch, selected, addItemsGate, toast, offlineSessionForSelected, bumpProj],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, addItemsGate, toast, offlineCapture, input.offlineScope],
   );
 
   // --- Level 2D: settlement ---------------------------------------------------
@@ -1588,7 +1647,12 @@ export function useDineInWorkspace(input: {
   const paySplit = useCallback(
     async (allocations: SplitAllocationInput[], method: string) => {
       const st = splitState;
-      if (!st) return;
+      if (!st || splitInFlight.current) return;
+      splitInFlight.current = true;
+      const endSplit = () => {
+        splitInFlight.current = false;
+        setSplitBusy(false);
+      };
       setSplitBusy(true);
       setSplitError(null);
 
@@ -1677,18 +1741,23 @@ export function useDineInWorkspace(input: {
         } catch (e) {
           setSplitError(classifyError(e).message);
         } finally {
-          setSplitBusy(false);
+          endSplit();
         }
         return;
       }
 
       // 1.0.38 (PERF R1) — re-check the shared store before the server path (nothing charged if lost).
-      const lost = await serverPathLost();
+      const lost = await serverPathLost().catch(() => "The connection could not be checked. Try again.");
       if (lost) {
         setSplitError(lost);
-        setSplitBusy(false);
+        endSplit();
         return;
       }
+      // 1.0.44 (BUG-02) - the drawer is RE-READ from the server, never added to here. Fire and forget: the
+      // payment does not wait for it, and overlapping reads are ordered in the shift store.
+      const rereadDrawer = () => void input.refreshCashBox().catch(() => undefined);
+      const attemptScope = { tenantId: pos.tenantId, branchId: pos.branch.id };
+      let settled = false;
       try {
         const result = await settleSplit(
           buildSplitSettlePayload({
@@ -1696,11 +1765,21 @@ export function useDineInWorkspace(input: {
             expectedVersion: st.pos_entity_version,
             method,
             currencyCode: st.currency,
-            clientOpId: crypto.randomUUID(),
+            // 1.0.44 - the same split retried after a lost answer carries the same id, so the server replays it.
+            clientOpId: splitAttemptOpId(attemptScope, {
+              orderId: st.order_id,
+              expectedVersion: st.pos_entity_version,
+              method,
+              currency: st.currency,
+              allocations,
+            }),
             allocations,
           }),
         );
+        settled = true;
+        clearSplitAttempt(attemptScope, st.order_id);
         setSplitLastPaid({ display_no: result.display_no, amount: result.amount, method: result.method });
+        rereadDrawer();
         notifyPosSettled(); // 1.0.41 (BUG 02 R5) — a part-paid order shows its due on every surface
         // 1.0.40 (guest-level split) — this guest's own receipt: only the items of THIS split, the server's
         // amount, numbered <order_number>-<split_no>. Presentation never undoes the settled split.
@@ -1732,14 +1811,23 @@ export function useDineInWorkspace(input: {
         await tables.refresh(ctx);
       } catch (e) {
         setSplitError(classifyError(e).message);
+        // Taken, but the screen could not be re-read: say that, never "failed" (it invites a second charge).
+        if (settled) setSplitError("This split was paid. The bill could not be refreshed yet, so check what is still open before taking the next payment.");
+        // An answer that never arrived may still have been charged: every money view is re-read either way.
+        rereadDrawer();
+        notifyPosSettled();
         try {
-          setSplitState(await loadSplitState(st.order_id));
+          const now = await loadSplitState(st.order_id);
+          setSplitState(now);
+          if (!settled && now.pos_entity_version !== st.pos_entity_version) {
+            setSplitError(`${classifyError(e).message} This bill has changed since, so the payment may have gone through. Check what is still open before trying again.`);
+          }
           await tables.refresh(ctx);
         } catch {
           /* keep the original error visible */
         }
       } finally {
-        setSplitBusy(false);
+        endSplit();
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1751,7 +1839,7 @@ export function useDineInWorkspace(input: {
   // edit while the reason dialog is open.
   type ReasonPrompt =
     | { kind: "quantity"; line: BillLine; newQuantity: number }
-    | { kind: "modifier"; line: BillLine; result: ItemOptionsResult };
+    | { kind: "modifier"; line: BillLine; result: ItemOptionsResult; extra: number };
   const [reasonPrompt, setReasonPrompt] = useState<ReasonPrompt | null>(null);
 
   /**
@@ -1766,14 +1854,14 @@ export function useDineInWorkspace(input: {
    * server bill offline and did nothing).
    */
   const captureSentEditOffline = useCallback(
-    async (line: BillLine, build: (orderId: string, expectedVersion: number, clientOpId: string) => Record<string, unknown>, reduction: { previous: number; next: number } | null, reason: string | null) => {
-      if (!input.offlineScope || !selected) return;
+    async (line: BillLine, build: (orderId: string, expectedVersion: number, clientOpId: string) => Record<string, unknown>, reduction: { previous: number; next: number } | null, reason: string | null): Promise<boolean> => {
+      if (!input.offlineScope || !selected) return false;
       const raw = tables.map.tables.find((t) => t.id === selected.id) ?? selected;
       const p = await getOperationalTableBill(input.offlineScope, raw);
       const t = editTargetFor(p, line.id);
       if (!t.ok) {
         toast.push({ tone: "warning", message: t.reason });
-        return;
+        return false;
       }
       setEditingLineId(line.id);
       try {
@@ -1819,8 +1907,10 @@ export function useDineInWorkspace(input: {
             }
           })();
         }
+        return true;
       } catch (e) {
         toast.push({ tone: "warning", message: "The change could not be saved offline.", detail: classifyError(e).message });
+        return false;
       } finally {
         setEditingLineId(null);
       }
@@ -1830,13 +1920,13 @@ export function useDineInWorkspace(input: {
 
   const editSentLine = useCallback(
     async (line: BillLine, newQuantity: number, reason: string | null = null) => {
+      // 1.0.44 (BUG-01) - an INCREASE never edits the sent line and never submits: it waits in the unsent round.
+      if (newQuantity > line.quantity) {
+        await queueExtra(line, newQuantity - line.quantity);
+        return;
+      }
       if (offlineCapture) {
-        // 1.0.38 (native Bug 5) — an INCREASE is new demand in a new round (never a rewrite of the sent
-        // round); a decrease / removal stays the audited line edit through the version chain.
-        if (newQuantity > line.quantity) {
-          await sendExtraQuantityOffline(line, newQuantity - line.quantity);
-          return;
-        }
+        // 1.0.38 (native Bug 5) — a decrease / removal is the audited line edit through the version chain.
         await captureSentEditOffline(
           line,
           (orderId, expectedVersion, clientOpId) =>
@@ -1912,7 +2002,7 @@ export function useDineInWorkspace(input: {
         setEditingLineId(null);
       }
     },
-    [tables, ctx, toast, pos, selected, input, offlineCapture, captureSentEditOffline, serverPathLost, sendExtraQuantityOffline],
+    [tables, ctx, toast, pos, selected, input, offlineCapture, captureSentEditOffline, serverPathLost, queueExtra],
   );
 
   const onEditSentQty = useCallback(
@@ -1950,16 +2040,19 @@ export function useDineInWorkspace(input: {
     (menuItemId: string) => groupsForItem(menuItemId, input.menu.groupsByItem, input.menu.groups).length > 0,
     [input.menu.groupsByItem, input.menu.groups],
   );
+  /** 1.0.44 (BUG-01) - edits only what was SENT (`result.quantity` never exceeds it); `extra` more with the new
+   *  options then waits in the unsent round, and only once the option change itself was accepted. */
   const commitSentModifiers = useCallback(
-    async (line: BillLine, result: ItemOptionsResult, reason: string | null) => {
+    async (line: BillLine, result: ItemOptionsResult, reason: string | null, extra = 0) => {
       if (offlineCapture) {
-        await captureSentEditOffline(
+        const saved = await captureSentEditOffline(
           line,
           (orderId, expectedVersion, clientOpId) =>
             buildChangeModifiersPayload({ orderId, lineId: line.id, quantity: result.quantity, modifiers: result.modifiers, expectedVersion, clientOpId, reason }) as unknown as Record<string, unknown>,
           null,
           reason,
         );
+        if (saved && extra > 0) await queueExtra(line, extra, result.modifiers);
         return;
       }
       const bill = useTables.getState().bill;
@@ -1984,6 +2077,7 @@ export function useDineInWorkspace(input: {
             reason,
           }),
         );
+        if (extra > 0) await queueExtra(line, extra, result.modifiers);
         await tables.loadBill(ctx);
       } catch (e) {
         await tables.loadBill(ctx);
@@ -1992,23 +2086,28 @@ export function useDineInWorkspace(input: {
         setEditingLineId(null);
       }
     },
-    [tables, ctx, toast, offlineCapture, captureSentEditOffline, serverPathLost],
+    [tables, ctx, toast, offlineCapture, captureSentEditOffline, serverPathLost, queueExtra],
   );
 
   // A modifier change that DROPS or REPLACES a component is audited (the same
-  // predicate the server enforces); a pure addition is applied straight away.
+  // predicate the server enforces), and so is fewer of the item; a pure addition is applied straight away.
   const saveSentModifiers = useCallback(
     (result: ItemOptionsResult) => {
       const line = editModLine;
       if (!line) return;
       setEditModLine(null);
-      if (modifierChangeRemovesComponents(line.modifiers, result.modifiers)) {
-        setReasonPrompt({ kind: "modifier", line, result });
+      const change = planSentLineChange(line, result);
+      if (change.kind === "none") return;
+      if (change.kind === "extra") return void queueExtra(line, change.extra);
+      if (change.kind === "reduce") return setReasonPrompt({ kind: "quantity", line, newQuantity: change.quantity });
+      const sent = { ...result, quantity: change.quantity };
+      if (modifierChangeRemovesComponents(line.modifiers, result.modifiers) || change.quantity < line.quantity) {
+        setReasonPrompt({ kind: "modifier", line, result: sent, extra: change.extra });
       } else {
-        void commitSentModifiers(line, result, null);
+        void commitSentModifiers(line, sent, null, change.extra);
       }
     },
-    [editModLine, commitSentModifiers],
+    [editModLine, commitSentModifiers, queueExtra],
   );
 
   const confirmReason = useCallback(
@@ -2017,7 +2116,7 @@ export function useDineInWorkspace(input: {
       setReasonPrompt(null);
       if (!p) return;
       if (p.kind === "quantity") void editSentLine(p.line, p.newQuantity, reason);
-      else void commitSentModifiers(p.line, p.result, reason);
+      else void commitSentModifiers(p.line, p.result, reason, p.extra);
     },
     [reasonPrompt, editSentLine, commitSentModifiers],
   );
@@ -2706,6 +2805,27 @@ export function useDineInWorkspace(input: {
   // table's stale bill — so the panel rendered neither the Open table action nor its reason. While the
   // projection of the newly selected table is being derived the panel shows its loading state, never blank.
   const selectedProj = offlineCapture && offlineProj && selected && offlineProj.tableId === selected.id ? offlineProj : null;
+  const checkBillGate: Gate = useMemo(() => {
+    if (!canCheckBill(selected)) return { allowed: false, reason: selected?.mixed_currency ? "Bills in more than one currency are settled one at a time." : "There is no open bill." };
+    if (hasUnsentRound) return { allowed: false, reason: "Submit or discard the unsent round first." };
+    return { allowed: true, reason: null };
+  }, [selected, hasUnsentRound]);
+  const toggleCheckBill = useCallback(() => {
+    if (!selected || !checkBillGate.allowed) return;
+    if (selected.check_bill) useCheckBill.getState().clear(selected.id);
+    else useCheckBill.getState().mark(selected);
+  }, [selected, checkBillGate.allowed]);
+  const [printingRound, setPrintingRound] = useState<number | null>(null);
+  const shownPanelBill = offlineCapture ? offlineBill : tables.bill;
+  const printRound = useCallback(
+    (batch: number) => {
+      if (printingRound != null || !shownPanelBill || !selected) return;
+      setPrintingRound(batch);
+      void input.onReprintRoundSlip({ bill: shownPanelBill, batch, tableName: selected.name }).finally(() => setPrintingRound(null));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [printingRound, shownPanelBill, selected, input.onReprintRoundSlip],
+  );
   const bill = useCallback(
     () => (
       <TableBillPanel
@@ -2733,6 +2853,9 @@ export function useDineInWorkspace(input: {
         onSplit={() => void openSplit()}
         onPrintBill={() => void printBill()}
         printBusy={printingBill}
+        onPrintRound={printRound}
+        printingRound={printingRound}
+        checkBill={{ on: selected?.check_bill === true, gate: checkBillGate, onToggle: toggleCheckBill }}
         refusedOfflineOrders={selected ? (refusedOrders.get(selected.id) ?? 0) : 0}
         // 1.0.40 (BUG 04, F6) — occupied on the floor only through this device's offline work (projection
         // overlay / a settle or move not yet on Breadee): point to that work instead of "Refresh the map".
@@ -2741,7 +2864,7 @@ export function useDineInWorkspace(input: {
       />
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selected, tables.bill, tables.billLoading, tables.billError, offlineCapture, selectedProj, offlineProjFailed, openGate, addItemsGate, hasOpenShift, enterAddItems, opGates, requestOp, payGate, requestPay, splitGate, openSplit, requestOpenSelected, printBill, printingBill, refusedOrders, opTotals, syncingSettle, structuralHold],
+    [selected, tables.bill, tables.billLoading, tables.billError, offlineCapture, selectedProj, offlineProjFailed, openGate, addItemsGate, hasOpenShift, enterAddItems, opGates, requestOp, payGate, requestPay, splitGate, openSplit, requestOpenSelected, printBill, printingBill, printRound, printingRound, checkBillGate, toggleCheckBill, refusedOrders, opTotals, syncingSettle, structuralHold],
   );
 
   const roundPanel = useCallback(

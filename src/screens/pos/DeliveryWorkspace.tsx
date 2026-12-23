@@ -1849,6 +1849,7 @@ export function useDeliveryWorkspace(input: {
         delivery_fee: order.delivery_fee ?? null,
         total_amount: order.total_amount,
         currency: order.currency,
+        exchange_rate: order.exchange_rate ?? null,
         customer_id: order.customer_id,
         address_id: order.address_id,
         notes: order.notes,
@@ -2136,6 +2137,7 @@ export function useDeliveryWorkspace(input: {
                 ? null
                 : computeChange(money?.original_amount ?? 0, confirm.tendered, confirm.currency).change,
             exchangeRate: money?.exchange_rate ?? null,
+            savedRate: settled!.exchange_rate ?? null,
             shiftRef: input.shiftId,
             ...(() => {
               const who = receiptIdentity(order);
@@ -2359,6 +2361,7 @@ export function useDeliveryWorkspace(input: {
             total,
             // A receivable takes no cash tender at the drawer.
             tenderCurrency: null,
+            savedRate: settled.exchange_rate ?? null,
             shiftRef: input.shiftId,
             customerName: who.customerName,
             customerPhone: who.customerPhone,

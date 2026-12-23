@@ -19,6 +19,7 @@
 // worse than none: it would make a broken build look like a working one.
 
 import { isQrMatrix, type QrMatrix } from "@/lib/pos/qrCode";
+import { receiptUsdTotal } from "@/lib/receipt";
 
 /** Commands the Rust side exposes. Must match `EXPOSED_COMMANDS` in printing/mod.rs. */
 export const NATIVE_COMMANDS = [
@@ -347,6 +348,12 @@ export type ReceiptDoc = {
   deliveryFee: number | null;
   total: number;
   /**
+   * 1.0.44 (FEATURE-03) - `total` in USD at the order's saved rate; null when it is not an LBP receipt or no valid
+   * rate was saved. Already worked out here so paper and preview agree; Rust draws it only when `sections` names
+   * `total_usd`.
+   */
+  totalUsd: number | null;
+  /**
    * Customer Receivables / On Account. The server's payment status and the exact
    * operational paid/owed amounts, so the PAPER shows "Paid now" / "Balance due"
    * and a "Partial" / "On account" status instead of a bare "Unpaid" - the same
@@ -417,6 +424,7 @@ export function toReceiptDoc(receipt: {
   discount: number;
   deliveryFee?: number | null;
   total: number;
+  savedRate?: number | null;
   paymentStatus?: "unpaid" | "partial" | null;
   paidAmount?: number | null;
   balanceDue?: number | null;
@@ -464,6 +472,7 @@ export function toReceiptDoc(receipt: {
     // Mapped to the Rust `delivery_fee` (camelCase serde). Null/0 prints nothing.
     deliveryFee: receipt.deliveryFee ?? null,
     total: receipt.total,
+    totalUsd: receiptUsdTotal(receipt),
     // On-account paid/owed + status reach the printer, so the paper matches the
     // preview (Paid now / Balance due / Partial) instead of a bare "Unpaid".
     paymentStatus: receipt.paymentStatus ?? null,
@@ -677,7 +686,12 @@ export type ReportDocLine = {
 };
 
 /** The report as Rust receives it. Mirrors `ReportDoc` in printing/report.rs. */
-export type ReportDoc = { title: string; lines: ReportDocLine[] };
+export type ReportDoc = {
+  title: string;
+  lines: ReportDocLine[];
+  /** 1.0.44 - feed the paper past the cutter after the last line. Absent leaves the report as it always printed. */
+  cutClearance?: boolean;
+};
 
 /**
  * Print an end-of-shift report.
@@ -714,6 +728,7 @@ export async function printReport(input: {
             value: l.value ?? null,
             kind: l.kind ?? "body",
           })),
+          cutClearance: input.report.cutClearance === true,
         },
       },
     });

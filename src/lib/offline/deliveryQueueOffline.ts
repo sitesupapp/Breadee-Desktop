@@ -20,6 +20,7 @@ import {
   listPosOfflineTxns,
   type PosOfflineTxn,
 } from "@/lib/offline/db";
+import { captureOf } from "@/lib/offline/captureEvidence";
 import { canonicalIds } from "@/lib/offline/entityMap";
 import { loadDeliveryQueue, type DeliveryQueueOrder } from "@/lib/pos/deliveryOrderManagement";
 
@@ -50,6 +51,7 @@ export function projectTxnToQueueOrder(txn: PosOfflineTxn): DeliveryQueueOrder {
     delivery_fee: fee,
     total_amount: total,
     currency: null,
+    exchange_rate: captureOf(txn)?.usd_to_lbp_rate ?? null,
     customer_id: typeof p.customer_id === "string" ? p.customer_id : null,
     address_id: typeof p.address_id === "string" ? p.address_id : null,
     notes: typeof p.notes === "string" ? p.notes : null,

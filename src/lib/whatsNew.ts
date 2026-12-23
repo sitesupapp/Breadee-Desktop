@@ -10,7 +10,7 @@ import type { GlyphName } from "@/components/Glyph";
  * What's New content changes; the flow reappears once when it no longer matches the
  * stored "seen" version. Kept as its own constant so the gate is explicit and testable.
  */
-export const WHATS_NEW_VERSION = "1.0.43";
+export const WHATS_NEW_VERSION = "1.0.44";
 
 const SEEN_KEY = "whatsNewSeenVersion";
 
@@ -20,6 +20,19 @@ export type WhatsNewPage = { glyph: GlyphName; title: string; body: string; titl
 // One short, business-worded page per shipped POS capability in this release. No
 // developer terminology; icons come from the existing Glyph set.
 export const WHATS_NEW_PAGES: WhatsNewPage[] = [
+  {
+    glyph: "sync",
+    title: "Dine-In rounds, Check Bill and round slips",
+    titleAr: "دفعات الصالة وطلب الحساب وقسيمة كل دفعة",
+    body:
+      "Adding more of an item that was already sent now waits with the rest of the new round until you press Submit round. Each submitted round prints its own slip with only its items, and you can print it again from the table's bill. Mark a table with Check Bill to show it in orange. After a split payment the cash drawer updates by itself. A new receipt option, Show Total in USD, adds the USD total to LBP receipts.",
+    bodyAr:
+      "أصبحت زيادة كمية صنف سبق إرساله تنتظر مع باقي الدفعة الجديدة حتى تضغط على إرسال الدفعة. وتُطبع لكل دفعة مُرسَلة قسيمة خاصة بها تحتوي على أصنافها فقط، ويمكن طباعتها مجدداً من فاتورة الطاولة. ويمكنك تمييز الطاولة التي طلبت الحساب لتظهر باللون البرتقالي. وبعد الدفع المقسَّم يتحدّث درج النقد تلقائياً. كما يضيف خيار جديد في الإيصال الإجمالي بالدولار إلى إيصالات الليرة اللبنانية.",
+  },
+];
+
+/** 1.0.43 pages, kept for reference (not shown). */
+export const WHATS_NEW_PAGES_1043: WhatsNewPage[] = [
   {
     glyph: "sync",
     title: "Bug fixes and improvements",

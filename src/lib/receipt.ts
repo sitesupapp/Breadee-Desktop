@@ -8,7 +8,7 @@
 // No printing here, no side effects. Every monetary figure is passed IN from the
 // server response - nothing on a receipt is calculated by this module.
 
-import type { CurrencyCode } from "@/lib/currency";
+import { convertLbpToUsd, hasValidRate, type CurrencyCode } from "@/lib/currency";
 
 /**
  * The order sources a receipt can be routed for.
@@ -98,6 +98,12 @@ export type ReceiptData = {
   tendered?: number | null;
   change?: number | null;
   exchangeRate?: number | null;
+  /**
+   * 1.0.44 (FEATURE-03) - the USD to LBP rate SAVED WITH this order, read only by the optional "Total in USD"
+   * line. Kept apart from `exchangeRate`, which describes the tender and can be the rate of the moment.
+   * Absent or invalid prints no USD line; no caller may fill it with today's rate.
+   */
+  savedRate?: number | null;
   /** Operational reference so a paper receipt can be tied back to a shift. */
   shiftRef?: string | null;
   /**
@@ -130,9 +136,25 @@ export function buildReceipt(input: BuildReceiptInput): ReceiptData {
   };
 }
 
+/**
+ * 1.0.44 (FEATURE-03) - an LBP receipt's final total in USD at the order's own saved rate, or null when there is
+ * nothing to show: the receipt is already in USD, or no valid rate was saved. Whether the line is WANTED is the
+ * template's `total_usd` block; this only answers what it would say.
+ */
+export function receiptUsdTotal(receipt: { currency: string; total: number; savedRate?: number | null }): number | null {
+  if (receipt.currency !== "LBP" || !hasValidRate(receipt.savedRate) || !Number.isFinite(receipt.total)) return null;
+  return convertLbpToUsd(receipt.total, receipt.savedRate);
+}
+
 /** A deterministic sample used by Settings -> Receipt design (no real data). */
-export function sampleReceipt(businessName: string | null | undefined, currency: CurrencyCode): ReceiptData {
-  const lines: ReceiptLine[] = [
+export function sampleReceipt(
+  businessName: string | null | undefined,
+  currency: CurrencyCode,
+  /** The business's rate: an LBP sample is priced with it. Without one the sample carries no USD line. */
+  rate?: number | null,
+): ReceiptData {
+  const scale = currency === "LBP" && hasValidRate(rate) ? rate : 1;
+  const base: ReceiptLine[] = [
     {
       name: "Chicken Sandwich",
       qty: 2,
@@ -144,6 +166,12 @@ export function sampleReceipt(businessName: string | null | undefined, currency:
     { name: "Fries", qty: 1, unitPrice: 2.5, lineTotal: 2.5 },
     { name: "Soft Drink", qty: 2, unitPrice: 1.25, lineTotal: 2.5 },
   ];
+  const lines = base.map((l) => ({
+    ...l,
+    unitPrice: l.unitPrice * scale,
+    lineTotal: l.lineTotal * scale,
+    ...(l.modifiers ? { modifiers: l.modifiers.map((m) => ({ ...m, price_delta: m.price_delta * scale })) } : {}),
+  }));
   const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
   return buildReceipt({
     businessName,
@@ -162,6 +190,7 @@ export function sampleReceipt(businessName: string | null | undefined, currency:
     tenderTotal: subtotal,
     tendered: subtotal,
     change: 0,
+    savedRate: currency === "LBP" && hasValidRate(rate) ? rate : null,
     shiftRef: null,
   });
 }

@@ -7,7 +7,7 @@
 
 import { forwardRef } from "react";
 import { Badge, Button, EmptyState, ErrorState, Input, Skeleton, StatusDot } from "@/components/ui";
-import { TableCard } from "@/components/pos/TableCard";
+import { TableCard, TableStateBadge } from "@/components/pos/TableCard";
 import type { LayoutSpec } from "@/lib/layout";
 import type { TableMap as TableMapModel, TableSummary } from "@/types/tables";
 
@@ -38,6 +38,7 @@ export type TableMapProps = {
 
 export const TableMap = forwardRef<HTMLInputElement, TableMapProps>(function TableMap(props, searchRef) {
   const { map, visible, layout } = props;
+  const checkBills = map.tables.filter((t) => t.check_bill).length;
 
   return (
     <>
@@ -59,8 +60,9 @@ export const TableMap = forwardRef<HTMLInputElement, TableMapProps>(function Tab
             className="max-w-xs"
           />
         </div>
-        <Badge tone="slate">{map.available} free</Badge>
-        <Badge tone="amber">{map.occupied} occupied</Badge>
+        <TableStateBadge state="available">{map.available} free</TableStateBadge>
+        <TableStateBadge state="occupied">{map.occupied} occupied</TableStateBadge>
+        {checkBills > 0 && <TableStateBadge state="check_bill">{checkBills} check bill</TableStateBadge>}
         <Badge tone="blue">{map.configured} configured</Badge>
         {props.offline && (
           <Badge tone="amber" title="Showing the last synced table map. Reconnect to open, pay, move or close a table.">

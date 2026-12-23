@@ -31,7 +31,7 @@
 // `total_amount` at settlement - so discount belongs to Level 3C with payment,
 // and this level sends neither.
 
-import { asRecord, bool, num, str, strOrNull } from "@/lib/pos/rpc";
+import { asRecord, bool, num, numOrNull, str, strOrNull } from "@/lib/pos/rpc";
 import {
   AddressRequiredError,
   CustomerRequiredError,
@@ -296,6 +296,8 @@ export type OpenDeliveryOrder = {
   delivery_fee?: number | null;
   total_amount: number | null;
   currency: string | null;
+  /** 1.0.44 - the USD to LBP rate saved with the order. Receipt display only; absent = unknown. */
+  exchange_rate?: number | null;
   customer_id: string | null;
   address_id: string | null;
   notes: string | null;
@@ -315,6 +317,7 @@ function toOpenOrder(raw: unknown): OpenDeliveryOrder | null {
     delivery_fee: r.delivery_fee == null ? null : num(r.delivery_fee),
     total_amount: r.total_amount == null ? null : num(r.total_amount),
     currency: strOrNull(r.primary_currency_snapshot),
+    exchange_rate: numOrNull(r.usd_to_lbp_rate_snapshot),
     customer_id: strOrNull(r.customer_id),
     address_id: strOrNull(r.address_id),
     notes: strOrNull(r.notes),
@@ -323,7 +326,7 @@ function toOpenOrder(raw: unknown): OpenDeliveryOrder | null {
 }
 
 const OPEN_ORDER_COLUMNS =
-  "id, order_number, status, payment_status, subtotal, delivery_fee, total_amount, primary_currency_snapshot, customer_id, address_id, notes, created_at";
+  "id, order_number, status, payment_status, subtotal, delivery_fee, total_amount, primary_currency_snapshot, usd_to_lbp_rate_snapshot, customer_id, address_id, notes, created_at";
 
 /**
  * The live, unpaid delivery orders for one customer at this branch.

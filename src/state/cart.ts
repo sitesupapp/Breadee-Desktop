@@ -113,6 +113,11 @@ type CartState = {
   markDurable: () => void;
   /** rc.10 — release the buffer ONLY if it belongs to `owner` (a settled/closed context's leftovers). */
   releaseIfOwner: (owner: CartOwner) => boolean;
+  /**
+   * 1.0.44 - the bill of one of `fromTableIds` now lives on `toTableId` (move or merge): an unsent round
+   * buffered for it follows, lines and operation id untouched. False when no such round is held.
+   */
+  rehomeTable: (fromTableIds: string[], toTableId: string) => boolean;
   /** Cart edited after a submit: the saved order no longer matches, start fresh. */
   invalidateSavedOrder: () => void;
   /** Definitive completion (paid) or an explicit new order. */
@@ -167,14 +172,20 @@ export const EMPTY_CART_SNAPSHOT: CartSnapshot = {
 let keySeq = 0;
 const nextKey = () => `line-${++keySeq}`;
 
-/** Two lines merge only when the item AND its modifier selection are identical. */
-function sameConfiguration(a: CartLine, menuItemId: string, modifiers: SelectedModifier[], note: string | null, removed: string[]): boolean {
-  if (a.menu_item_id !== menuItemId) return false;
+/**
+ * Two lines merge only when the item, its price snapshot AND its modifier selection are identical.
+ *
+ * 1.0.44 - price and modifier amounts count too: the extra of a sent line keeps the price it was sent at, so it
+ * must not fold into a line added at today's menu price (or the other way round).
+ */
+function sameConfiguration(a: CartLine, menuItemId: string, basePrice: number, modifiers: SelectedModifier[], note: string | null, removed: string[]): boolean {
+  if (a.menu_item_id !== menuItemId || a.base_price !== basePrice) return false;
   if ((a.kitchen_note ?? "") !== (note ?? "")) return false;
   if (!sameRemovals(a.removed_ingredients, removed)) return false;
   if (a.modifiers.length !== modifiers.length) return false;
-  const mine = a.modifiers.map((m) => m.option_id).sort();
-  const theirs = modifiers.map((m) => m.option_id).sort();
+  const key = (m: SelectedModifier) => `${m.option_id ?? m.name}x${m.quantity ?? 1}@${m.price_delta}`;
+  const mine = a.modifiers.map(key).sort();
+  const theirs = modifiers.map(key).sort();
   return mine.every((id, i) => id === theirs[i]);
 }
 
@@ -206,7 +217,7 @@ export const useCart = create<CartState>((set, get) => ({
 
   addLine: ({ menuItemId, name, basePrice, quantity = 1, modifiers = [], note = null, removedIngredients = [] }) => {
     const state = get();
-    const existing = state.lines.find((l) => sameConfiguration(l, menuItemId, modifiers, note, removedIngredients));
+    const existing = state.lines.find((l) => sameConfiguration(l, menuItemId, basePrice, modifiers, note, removedIngredients));
     if (existing) {
       set({
         lines: state.lines.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + quantity } : l)),
@@ -305,6 +316,13 @@ export const useCart = create<CartState>((set, get) => ({
     const s = get();
     if (s.lines.length === 0 || !sameOwner(s.owner, owner)) return false;
     set({ lines: [], selectedKey: null, clientOpId: null, savedOrder: null, lastRemoved: null, owner: null, durable: false });
+    return true;
+  },
+
+  rehomeTable: (fromTableIds, toTableId) => {
+    const s = get();
+    if (s.lines.length === 0 || s.owner?.kind !== "table" || !fromTableIds.includes(s.owner.tableId)) return false;
+    set({ owner: { kind: "table", tableId: toTableId } });
     return true;
   },
 

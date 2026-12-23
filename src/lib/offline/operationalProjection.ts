@@ -19,6 +19,7 @@
 
 import { localdb, readAllOperationsMirrored, readCachedBill, readCachedBillsMany, readCachedTableMap, readCachedDeliveryLines, readCachedDeliveryLinesMany, type DineDraft, type DineDraftLine, type PosOfflineTxn } from "@/lib/offline/db";
 import type { OfflineOperation } from "@/lib/offline/operationLog";
+import { captureOf } from "@/lib/offline/captureEvidence";
 import type { EditTargetRef } from "@/lib/offline/handlers";
 import { foldBill } from "@/lib/pos/tableBill";
 import type { BillLine, BillOrder, TableBill, TableSummary } from "@/types/tables";
@@ -833,7 +834,8 @@ export function projectTableBill(input: {
         discount_amount: 0,
         total_amount: 0,
         currency: draft.currency as CurrencyCode,
-        exchange_rate: null,
+        // 1.0.44 - the rate held when round 1 was captured: the one the server saves with the order. Display only.
+        exchange_rate: captureOf(opsById.get([...draft.rounds].sort((a, b) => a.seq - b.seq)[0]?.operation_id ?? ""))?.usd_to_lbp_rate ?? null,
         created_at: draft.created_at,
         lines: [],
       });
@@ -1815,7 +1817,7 @@ export function projectDeliveryOrder(input: {
     discount_amount: Number(row.discount_amount ?? 0) || 0,
     total_amount: 0,
     currency: (row.currency ?? txn?.currency ?? "USD") as CurrencyCode,
-    exchange_rate: null,
+    exchange_rate: row.exchange_rate ?? null,
     created_at: row.created_at,
     lines: [],
   };

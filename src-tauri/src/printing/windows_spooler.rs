@@ -982,6 +982,58 @@ mod tests {
         }
     }
 
+    /// Real Windows printing without paper: the real driver and this file's own
+    /// drawing code, with the spooler writing to files instead of a port.
+    ///
+    /// Run by hand:
+    ///   BREADEE_PRINT_PROOF_DIR=<dir> BREADEE_PRINT_PROOF_PRINTER="Microsoft Print to PDF"
+    ///   cargo test --lib print_proof -- --ignored
+    /// Each JSON payload in the folder (`receipt-*.json`, `report-*.json`, as the
+    /// app sends them) is printed at 58mm and 80mm next to it.
+    #[test]
+    #[ignore = "needs an installed Windows printer and a folder of payloads"]
+    fn print_proof() {
+        use super::super::{receipt, report};
+        let dir = std::path::PathBuf::from(std::env::var("BREADEE_PRINT_PROOF_DIR").unwrap());
+        let printer = std::env::var("BREADEE_PRINT_PROOF_PRINTER").unwrap();
+        let ext = if printer.contains("PDF") { "pdf" } else { "prn" };
+        let mut printed = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+            let json = std::fs::read_to_string(&path).unwrap();
+            for (paper, mm) in [(PaperWidth::Mm58, 58), (PaperWidth::Mm80, 80)] {
+                let lines = if stem.starts_with("report-") {
+                    let doc: report::ReportDoc = serde_json::from_str(&json).unwrap();
+                    report::build_report_page(&doc, paper)
+                } else {
+                    let doc: receipt::ReceiptDoc = serde_json::from_str(&json).unwrap();
+                    receipt::build_receipt_page(&doc, paper)
+                };
+                let out = wide(&dir.join(format!("{stem}-{mm}mm.{ext}")).to_string_lossy());
+                let title = wide("Breadee print proof");
+                let mut device = WindowsPrintDevice::new();
+                device.open(&printer).unwrap();
+                let info = DOCINFOW {
+                    cbSize: std::mem::size_of::<DOCINFOW>() as i32,
+                    lpszDocName: PCWSTR(title.as_ptr()),
+                    lpszOutput: PCWSTR(out.as_ptr()),
+                    ..Default::default()
+                };
+                assert!(unsafe { StartDocW(device.hdc.unwrap(), &info) } > 0, "{}", last_error());
+                device.started = true;
+                device.draw(paper, &lines).unwrap();
+                device.finish_document().unwrap();
+                device.close();
+                printed += 1;
+            }
+        }
+        assert!(printed > 0, "no payloads in {}", dir.display());
+    }
+
     #[test]
     fn a_row_without_an_amount_uses_the_whole_width() {
         assert_eq!(left_column_for(AmountPlan::None, COLUMN), COLUMN);

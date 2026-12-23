@@ -77,6 +77,8 @@ export type DeliveryQueueOrder = {
   delivery_provider_id?: string | null;
   total_amount: number | null;
   currency: string | null;
+  /** 1.0.44 - the USD to LBP rate saved with the order. Receipt display only; absent = unknown. */
+  exchange_rate?: number | null;
   customer_id: string | null;
   address_id: string | null;
   notes: string | null;
@@ -117,6 +119,7 @@ function toQueueOrder(raw: unknown): DeliveryQueueOrder | null {
     delivery_provider_id: strOrNull(r.delivery_provider_id),
     total_amount: r.total_amount == null ? null : num(r.total_amount),
     currency: strOrNull(r.primary_currency_snapshot),
+    exchange_rate: numOrNull(r.usd_to_lbp_rate_snapshot),
     customer_id: strOrNull(r.customer_id),
     address_id: strOrNull(r.address_id),
     notes: strOrNull(r.notes),
@@ -135,7 +138,7 @@ export function todayBounds(now: Date): { start: string; end: string } {
 }
 
 const QUEUE_COLUMNS =
-  "id, order_number, status, payment_status, payment_method, subtotal, discount_amount, delivery_fee, delivery_handler_type, delivered_by_user_id, delivery_person_ref, delivery_cost, branch_id, delivery_provider_id, total_amount, primary_currency_snapshot, customer_id, address_id, notes, shift_id, created_at, pos_entity_version";
+  "id, order_number, status, payment_status, payment_method, subtotal, discount_amount, delivery_fee, delivery_handler_type, delivered_by_user_id, delivery_person_ref, delivery_cost, branch_id, delivery_provider_id, total_amount, primary_currency_snapshot, usd_to_lbp_rate_snapshot, customer_id, address_id, notes, shift_id, created_at, pos_entity_version";
 
 /**
  * The operator's delivery queue.

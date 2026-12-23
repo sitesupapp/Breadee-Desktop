@@ -155,6 +155,7 @@ export function CurrentOrderPanel(props: {
           subtotal: order.subtotal ?? order.total_amount ?? 0,
           discount: order.discount_amount,
           total: order.total_amount ?? 0,
+          savedRate: order.exchange_rate ?? null,
           shiftRef: props.shiftId ? props.shiftId.slice(0, 8) : null,
           tableName: order.order_type === "dine_in" ? props.tableName ?? null : null,
           customerName: order.order_type === "delivery" ? order.customer_name : null,

@@ -245,6 +245,7 @@ export async function configureTables(input: {
  */
 export function tableCardState(t: TableSummary): TableCardState {
   if (t.mixed_currency) return "mixed_currency";
+  if (t.orders > 0 && t.check_bill) return "check_bill";
   if (t.orders > 0) return t.order_number ? "active_bill" : "occupied";
   if (t.status === "reserved") return "reserved";
   if (t.status === "occupied") return "occupied";

@@ -18,6 +18,7 @@ import Dexie from "dexie";
 import { localdb, revisionCached, SALE_VOIDED_BEFORE_SYNC, SALE_WITHDRAWN, type DineDraft, type PosOfflineTxn } from "@/lib/offline/db";
 import { isStructuralOp, settleCoveredIds, settlePrecedence, settleStillCovers, structuralRefusedByServer } from "@/lib/offline/operationalProjection";
 import { UNSETTLED_STATUSES, operationsWithStatus, type OfflineOperation } from "@/lib/offline/operationLog";
+import { captureOf } from "@/lib/offline/captureEvidence";
 import { settledMethodFrom } from "@/lib/offline/settledMethod";
 import { loadOrdersForDay, loadShiftOrders, toDayKey, type ShiftOpenOrder } from "@/lib/pos/shiftOrderSummary";
 import type { ReceiptLine } from "@/lib/receipt";
@@ -345,6 +346,7 @@ async function projectLocalOrders(scope: OrdersHistoryScope): Promise<ShiftOpenO
       discount_amount: 0,
       total_amount: typeof t.total === "number" ? t.total : null,
       currency: t.currency === "LBP" ? "LBP" : t.currency === "USD" ? "USD" : null,
+      exchange_rate: captureOf(t)?.usd_to_lbp_rate ?? null,
       table_id: null,
       customer_id: typeof p.customer_id === "string" ? p.customer_id : null,
       customer_name: t.party_snapshot?.customer_name ?? null,
@@ -371,6 +373,10 @@ async function projectLocalOrders(scope: OrdersHistoryScope): Promise<ShiftOpenO
       const p = (o.payload ?? {}) as { order_local?: string | null; order_id?: string | null };
       return p.order_local === d.local_session_id || (!!d.canonical_order_id && p.order_id === d.canonical_order_id);
     });
+  // 1.0.44 - the rate each held bill was opened at: its first round's own capture (receipt display only).
+  const firstRound = (d: DineDraft) => [...d.rounds].sort((a, b) => a.seq - b.seq)[0]?.operation_id ?? "";
+  const firstOps = scopedDrafts.length > 0 ? await localdb.operations.bulkGet(scopedDrafts.map(firstRound)).catch(() => [] as (OfflineOperation | undefined)[]) : [];
+  const rateOf = new Map(scopedDrafts.map((d, i) => [d.local_session_id, captureOf(firstOps[i])?.usd_to_lbp_rate ?? null] as const));
   for (const d of scopedDrafts) {
     const sent = d.lines.filter((l) => l.sent_round !== null);
     const total = sent.reduce((s, l) => s + (l.base_price + l.modifiers.reduce((m, x) => m + Number(x.price_delta) * Number(x.quantity ?? 1), 0)) * l.quantity, 0);
@@ -399,6 +405,7 @@ async function projectLocalOrders(scope: OrdersHistoryScope): Promise<ShiftOpenO
       discount_amount: 0,
       total_amount: total,
       currency: d.currency === "LBP" ? "LBP" : d.currency === "USD" ? "USD" : null,
+      exchange_rate: rateOf.get(d.local_session_id) ?? null,
       table_id: d.table_id,
       customer_id: null,
       customer_name: null,

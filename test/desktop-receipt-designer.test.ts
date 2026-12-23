@@ -82,6 +82,8 @@ test("the block catalog matches the web app's keys and kinds exactly", () => {
     ["subtotal", ["customer"]],
     ["discount", ["customer"]],
     ["total", ["customer"]],
+    // 1.0.44 - Desktop first: the web designer does not list this key yet.
+    ["total_usd", ["customer"]],
     ["paid", ["customer"]],
     ["balance", ["customer"]],
     ["payment_method", ["customer"]],
@@ -177,7 +179,10 @@ test("the web's defaults are reproduced: kitchen footer off, everything else on"
   const kitchen = defaultTemplate("kitchen");
   assert.equal(kitchen.blocks.find((b) => b.key === "footer")?.show, false);
   assert.ok(kitchen.blocks.filter((b) => b.key !== "footer").every((b) => b.show));
-  assert.ok(defaultTemplate("customer").blocks.every((b) => b.show));
+  // 1.0.44 - "Show Total in USD" is opt-in; everything else on a customer receipt is still on.
+  const customer = defaultTemplate("customer").blocks;
+  assert.equal(customer.find((b) => b.key === "total_usd")?.show, false);
+  assert.ok(customer.filter((b) => b.key !== "total_usd").every((b) => b.show));
 });
 
 test("toggling a block changes only that block", () => {

@@ -218,6 +218,12 @@ type ShiftState = {
 // result. The gate mechanism is unit-tested in test/offline-latest-gate.test.ts.
 const shiftRefreshGate = createLatestGate();
 
+// 1.0.44 (BUG-02) - drawer reads can overlap (a split, a payment and a shift refresh close together) and answer
+// out of order. Each read takes a number when it STARTS; an answer older than the one already applied is dropped,
+// so a drawer read taken before a payment can never replace the one taken after it.
+let cashBoxReadSeq = 0;
+let cashBoxAppliedSeq = 0;
+
 // Network reads routed through one indirection object so integration tests can
 // inject deterministic fakes and drive the REAL store - its generation gate, branch
 // equality checks, cash-box guard and async ordering - without a Supabase client.
@@ -497,10 +503,12 @@ export const useShift = create<ShiftState>((set, get) => ({
     // longer active - or that a newer refresh superseded (guard) - must be dropped so
     // it never overwrites the current OU's drawer state.
     const forShiftId = shift.id;
-    const stillCurrent = () => !guard?.() && get().shift?.id === forShiftId && !get().pendingLocalId;
+    const seq = ++cashBoxReadSeq;
+    const stillCurrent = () => seq > cashBoxAppliedSeq && !guard?.() && get().shift?.id === forShiftId && !get().pendingLocalId;
     try {
       const box = await shiftNet.getCashBox(forShiftId);
       if (!stillCurrent()) return;
+      cashBoxAppliedSeq = seq;
       // Offline-first recovery (Bug 12) — the last server-confirmed drawer of this shift is the base of
       // the provisional offline Drawer view.
       cacheServerCashBox(forShiftId, box);

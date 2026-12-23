@@ -243,16 +243,16 @@ test("there is ONE staging identity: the acceptance installer uses the staging o
 test("What's New: the 1.0.41 Server Off page leads, bilingual, describing exactly this version", () => {
   const whatsNew = read("src", "lib", "whatsNew.ts");
   assert.match(whatsNew, new RegExp(`export const WHATS_NEW_VERSION = "${base.version.replace(/\./g, "\\.")}";`));
-  assert.equal(base.version, "1.0.43");
+  assert.equal(base.version, "1.0.44");
   // The release workflow takes the FIRST title/titleAr/body/bodyAr in the file as the release notes.
   const lit = (key: string) => JSON.parse(new RegExp(`\\b${key}:\\s*("(?:[^"\\\\]|\\\\.)*")`).exec(whatsNew)![1]);
   assert.match(whatsNew, /glyph: "sync"/);
-  // 1.0.43 — the bug-fixes page leads.
-  assert.equal(lit("title"), "Bug fixes and improvements");
-  assert.equal(lit("titleAr"), "إصلاحات وتحسينات");
-  assert.match(lit("body"), /^Partial cash payments now show in the cash drawer as soon as they are collected\./);
-  assert.match(lit("body"), /minimum and maximum selection limits\./);
-  assert.match(lit("bodyAr"), /^أصبحت الدفعات النقدية الجزئية تظهر في درج النقد/);
+  // 1.0.44 — the Dine-In page leads.
+  assert.equal(lit("title"), "Dine-In rounds, Check Bill and round slips");
+  assert.equal(lit("titleAr"), "دفعات الصالة وطلب الحساب وقسيمة كل دفعة");
+  assert.match(lit("body"), /^Adding more of an item that was already sent now waits with the rest of the new round until you press Submit round\./);
+  assert.match(lit("body"), /Show Total in USD, adds the USD total to LBP receipts\./);
+  assert.match(lit("bodyAr"), /^أصبحت زيادة كمية صنف سبق إرساله تنتظر/);
   // Business language only in the notes.
   assert.doesNotMatch(lit("body"), /\b(RPC|Supabase|JWT|token|scope|401|42501|auth-js)\b/i);
 });

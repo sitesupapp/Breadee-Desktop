@@ -19,6 +19,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::page::cut_clearance;
 use super::page::{Direction, LineStyle, PageLine};
 use super::receipt::{MAX_LINES, MAX_TEXT};
 use super::types::{PaperWidth, PrintError};
@@ -58,6 +59,10 @@ pub struct ReportLine {
 pub struct ReportDoc {
     pub title: String,
     pub lines: Vec<ReportLine>,
+    /// 1.0.44 - end with the receipt's trailing feed, so the cutter clears the last
+    /// line. Off unless asked for: the existing reports print exactly as before.
+    #[serde(default)]
+    pub cut_clearance: bool,
 }
 
 fn too_long(value: &str, limit: usize) -> bool {
@@ -133,6 +138,9 @@ pub fn build_report_page(doc: &ReportDoc, paper: PaperWidth) -> Vec<PageLine> {
     }
 
     out.push(PageLine::new(divider, LineStyle::Rule, Direction::Auto));
+    if doc.cut_clearance {
+        out.push(cut_clearance());
+    }
     out
 }
 
@@ -154,6 +162,7 @@ mod tests {
                 line("Orders", Some("7"), ReportLineKind::Body),
                 line("Net sales", Some("103.00 USD"), ReportLineKind::Total),
             ],
+            cut_clearance: false,
         }
     }
 
@@ -207,6 +216,25 @@ mod tests {
     fn the_rule_narrows_with_the_paper() {
         let width = |p: &[PageLine]| p.iter().find(|l| l.style == LineStyle::Rule).unwrap().text.len();
         assert!(width(&build_report_page(&doc(), PaperWidth::Mm58)) < width(&build_report_page(&doc(), PaperWidth::Mm80)));
+    }
+
+    #[test]
+    fn the_cutter_tail_is_only_added_when_asked_for() {
+        let feeds = |p: &[PageLine]| p.iter().filter(|l| l.style == LineStyle::Feed).count();
+        assert_eq!(feeds(&build_report_page(&doc(), PaperWidth::Mm80)), 0);
+        let mut d = doc();
+        d.cut_clearance = true;
+        for paper in [PaperWidth::Mm58, PaperWidth::Mm80] {
+            let p = build_report_page(&d, paper);
+            assert_eq!(p.last().unwrap().style, LineStyle::Feed);
+            assert_eq!(feeds(&p), 1);
+        }
+    }
+
+    #[test]
+    fn a_payload_from_before_the_cutter_tail_still_reads() {
+        let d: ReportDoc = serde_json::from_str(r#"{"title":"X","lines":[{"label":"a"}]}"#).unwrap();
+        assert!(!d.cut_clearance);
     }
 
     #[test]

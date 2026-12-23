@@ -15,7 +15,9 @@ const src = readFileSync("src/screens/pos/DineInWorkspace.tsx", "utf8").replace(
 function onlineSplitBlock(): string {
   const start = src.indexOf("const result = await settleSplit(");
   assert.ok(start > 0, "online split settle call not found");
-  const end = src.indexOf("setSplitBusy(false);", start);
+  // 1.0.44 - the busy reset and the double-press latch are released together by `endSplit`.
+  assert.match(src, /const endSplit = \(\) => \{\s*splitInFlight\.current = false;\s*setSplitBusy\(false\);\s*\};/);
+  const end = src.indexOf("endSplit();", start);
   assert.ok(end > start, "end of the online split path not found");
   return src.slice(start, end);
 }

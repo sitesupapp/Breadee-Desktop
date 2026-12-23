@@ -91,6 +91,10 @@ pub struct ReceiptDoc {
     pub delivery_fee: Option<f64>,
     #[serde(default)]
     pub total: f64,
+    /// 1.0.44 - `total` in USD at the order's own saved rate, worked out by the caller.
+    /// Drawn only when the template NAMES `total_usd`; see `build_receipt_page`.
+    #[serde(default)]
+    pub total_usd: Option<f64>,
     // --- On Account (pay later) ---------------------------------------------
     // Present only on an on-account (pay-later) receipt: the server's payment
     // status ("partial" | "unpaid"), what was paid now, and what is still owed -
@@ -510,6 +514,13 @@ pub fn build_receipt_page(doc: &ReceiptDoc, paper: PaperWidth) -> Vec<PageLine> 
             Direction::Auto,
         ));
     }
+    // Opt-in: an absent template draws everything EXCEPT this, so no existing
+    // receipt changes until a business ticks "Show Total in USD".
+    if doc.sections.is_some() && doc.shows("total_usd") {
+        if let Some(usd) = doc.total_usd.filter(|v| v.is_finite()) {
+            out.push(PageLine::pair("Total in USD", format!("${usd:.2}"), LineStyle::Body, Direction::Auto));
+        }
+    }
 
     // A different tender currency is real information: the customer paid LBP
     // against a USD total, and the paper should say what was actually charged.
@@ -623,6 +634,7 @@ mod tests {
             discount: 0.0,
             delivery_fee: None,
             total: 7.0,
+            total_usd: None,
             payment_status: None,
             paid_amount: None,
             balance_due: None,
@@ -693,6 +705,30 @@ mod tests {
         d.lines[0].modifiers = vec![ReceiptModifier { name: "Extra cheese".into(), price_delta: 0.5, quantity: 1.0 }];
         let p = build_receipt_page(&d, PaperWidth::Mm80);
         assert!(rights(&p).contains(&"0.50 USD".to_string()));
+    }
+
+    /// "Show Total in USD": directly under TOTAL when named, absent in every other case.
+    #[test]
+    fn the_usd_total_is_opt_in_and_sits_under_the_total() {
+        let mut d = doc();
+        d.currency = "LBP".into();
+        d.total = 1_800_000.0;
+        d.total_usd = Some(20.0);
+        let has = |d: &ReceiptDoc| texts(&build_receipt_page(d, PaperWidth::Mm80)).contains(&"Total in USD".to_string());
+        // No template draws everything EXCEPT this line.
+        assert!(!has(&d));
+        d.sections = Some(vec!["total".into()]);
+        assert!(!has(&d));
+        d.sections = Some(vec!["total".into(), "total_usd".into()]);
+        for paper in [PaperWidth::Mm58, PaperWidth::Mm80] {
+            let p = build_receipt_page(&d, paper);
+            let i = p.iter().position(|l| l.text == "TOTAL").unwrap();
+            assert_eq!(p[i].right.as_deref(), Some("1,800,000 LBP"));
+            assert_eq!(p[i + 1].text, "Total in USD");
+            assert_eq!(p[i + 1].right.as_deref(), Some("$20.00"));
+        }
+        d.total_usd = None;
+        assert!(!has(&d));
     }
 
     #[test]

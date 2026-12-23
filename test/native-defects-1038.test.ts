@@ -314,17 +314,22 @@ test("RELEASE 1.0.41 (production): customer note in latest.json + release body, 
   assert.match(wf, /1\.0\.38 contracts flag is NOT enabled in the bundle/);
   assert.match(wf, /tags:\s*\n\s*- 'desktop-prod-v\*'/);
   // One version everywhere (Production 1.0.41 = the cumulative candidate tested on Staging under the staging channel number).
-  assert.equal(JSON.parse(read("package.json")).version, "1.0.43");
-  assert.equal(JSON.parse(read("src-tauri", "tauri.conf.json")).version, "1.0.43");
-  assert.match(read("src-tauri", "Cargo.toml"), /^version = "1\.0\.41"$/m);
+  assert.equal(JSON.parse(read("package.json")).version, "1.0.44");
+  assert.equal(JSON.parse(read("src-tauri", "tauri.conf.json")).version, "1.0.44");
+  assert.match(read("src-tauri", "Cargo.toml"), /^version = "1\.0\.44"$/m);
   assert.equal(JSON.parse(read("src-tauri", "tauri.conf.json")).identifier, "app.breadee.desktop");
-  assert.match(read("src", "lib", "whatsNew.ts"), /WHATS_NEW_VERSION = "1\.0\.43"/);
+  assert.match(read("src", "lib", "whatsNew.ts"), /WHATS_NEW_VERSION = "1\.0\.44"/);
 });
 
-test("BUG 5: an offline quantity INCREASE of a sent line is a new round (never the version-checked line edit); decrease / remove stay audited edits", () => {
+// 1.0.44 (owner requirement BUG-01) - the increase is still never the version-checked line edit, but it no longer
+// sends a round by itself either: it waits in the unsent round until Submit round, online and offline alike.
+test("BUG 5 / 1.0.44: a quantity INCREASE of a sent line waits in the unsent round (never a line edit, never an automatic round); decrease / remove stay audited edits", () => {
   const ws = read("src", "screens", "pos", "DineInWorkspace.tsx");
-  assert.match(ws, /if \(newQuantity > line\.quantity\) \{\s*await sendExtraQuantityOffline\(line, newQuantity - line\.quantity\);\s*return;\s*\}/);
-  assert.match(ws, /const extraLine = additionalRoundLineFor\(line, extra, sentLocal\);/);
-  assert.match(ws, /if \(!input\.offlineScope \|\| !selected \|\| roundInFlight\.current\) return;/, "one click = one round (shared in-flight latch)");
+  assert.match(ws, /if \(newQuantity > line\.quantity\) \{\s*await queueExtra\(line, newQuantity - line\.quantity\);\s*return;\s*\}/);
+  assert.doesNotMatch(ws, /sendExtraQuantityOffline/, "nothing sends an increase on its own");
+  const queue = ws.slice(ws.indexOf("const queueExtra = useCallback("), ws.indexOf("// --- Level 2D: settlement"));
+  assert.ok(queue.length > 200);
+  assert.match(queue, /if \(roundInFlight\.current\) \{/, "never mixed into a round that is being sent");
+  assert.doesNotMatch(queue, /sendRound|submitOrder|editOrderLine|onKitchenBatch|onRoundSlip|captureSentEditOffline/);
   assert.match(ws, /if \(next < line\.quantity\) setReasonPrompt\(\{ kind: "quantity", line, newQuantity: next \}\);/, "a reduction stays audited");
 });

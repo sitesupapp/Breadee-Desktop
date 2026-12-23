@@ -21,6 +21,7 @@ import { SyncCenter } from "@/components/pos/SyncCenter";
 import { orderLifecycleLabel, orderLifecycleTone, orderRouteLabel, type ShiftOpenOrder } from "@/lib/pos/shiftOrderSummary";
 import type { ActiveShift, CashBox } from "@/types/pos";
 import type { OfflineDrawerView } from "@/lib/pos/offlineDrawer";
+import { POS_SETTLED_EVENT } from "@/state/shiftOrders";
 import { markStart, recordSince } from "@/lib/perf/timings";
 import type { LayoutSpec } from "@/lib/layout";
 
@@ -83,6 +84,14 @@ export function PosStatusBar(props: PosStatusBarProps) {
   const [offlineDrawer, setOfflineDrawer] = useState<OfflineDrawerView | null>(null);
   const { cashBox, loadOfflineDrawer } = props;
 
+  // 1.0.44 (BUG-02) - a payment recorded while the drawer is open re-reads the local drawer too.
+  const [settledTick, setSettledTick] = useState(0);
+  useEffect(() => {
+    const again = () => setSettledTick((n) => n + 1);
+    window.addEventListener(POS_SETTLED_EVENT, again);
+    return () => window.removeEventListener(POS_SETTLED_EVENT, again);
+  }, []);
+
   // Offline-first recovery (Bug 12) — no server figure in hand: show the provisional local drawer.
   useEffect(() => {
     if (!drawerOpen) return;
@@ -103,7 +112,7 @@ export function PosStatusBar(props: PosStatusBarProps) {
     return () => {
       live = false;
     };
-  }, [drawerOpen, cashBox, loadOfflineDrawer]);
+  }, [drawerOpen, cashBox, loadOfflineDrawer, settledTick]);
 
   // A shift that closes takes both popovers with it - neither should be left
   // hanging over a till that no longer has the state they were describing.

@@ -53,6 +53,8 @@ export type PaymentCompletionInput = {
   tenderCurrency: CurrencyCode;
   rate: number | null;
   tenderedInput: number | null;
+  /** The rate saved with the order. Only for the optional "Total in USD" line; absent leaves it out. */
+  savedRate?: number | null;
   shiftId: string | null;
   at: string;
 };
@@ -146,6 +148,7 @@ export function buildPaymentReceipt(input: PaymentCompletionInput): ReceiptData 
     tendered,
     change,
     exchangeRate: result.exchange_rate,
+    savedRate: input.savedRate ?? null,
     shiftRef: input.shiftId ? input.shiftId.slice(0, 8) : null,
   });
 }
@@ -201,6 +204,8 @@ export type OnAccountCompletionInput = {
   operatorName: string;
   /** The order's primary (selling) currency - the currency every figure is in. */
   primaryCurrency: CurrencyCode;
+  /** The rate saved with the order. Only for the optional "Total in USD" line; absent leaves it out. */
+  savedRate?: number | null;
   shiftId: string | null;
   at: string;
 };
@@ -245,6 +250,7 @@ export function buildOnAccountReceipt(input: OnAccountCompletionInput): ReceiptD
     deliveryFee: result.delivery_fee || null,
     // A receivable takes no cash tender at the drawer, so no tender/change block.
     tenderCurrency: null,
+    savedRate: input.savedRate ?? null,
     shiftRef: input.shiftId ? input.shiftId.slice(0, 8) : null,
   });
 }

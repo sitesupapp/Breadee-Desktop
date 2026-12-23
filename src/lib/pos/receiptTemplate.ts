@@ -86,6 +86,9 @@ export const BLOCK_CATALOG: BlockSpec[] = [
   { key: "subtotal", label: "Subtotal", kinds: ["customer"], support: "printed" },
   { key: "discount", label: "Discount", kinds: ["customer"], support: "printed" },
   { key: "total", label: "Total", kinds: ["customer"], support: "printed" },
+  // 1.0.44 (FEATURE-03) - desktop-born and OFF until a business asks for it. It is drawn only when a template
+  // names it, never by the "no template draws everything" rule, so a receipt is unchanged until it is ticked.
+  { key: "total_usd", label: "Show Total in USD", kinds: ["customer"], support: "printed" },
   // On-account paid/balance appear on the ON-SCREEN receipt (ReceiptPreview reads
   // the ReceiptData figures directly), but the NATIVE thermal renderer has no
   // field for them yet, so the catalog stays honest: these are not_printed until
@@ -112,8 +115,8 @@ export function defaultTemplate(kind: ReceiptKind): TemplateConfig {
   return {
     blocks: catalogFor(kind).map((b) => ({
       key: b.key,
-      // The web ships the kitchen footer OFF and everything else ON.
-      show: !(kind === "kitchen" && b.key === "footer"),
+      // The web ships the kitchen footer OFF and everything else ON. The USD total is opt-in.
+      show: !(kind === "kitchen" && b.key === "footer") && b.key !== "total_usd",
     })),
     size: "normal",
   };
@@ -144,7 +147,10 @@ export function normalizeTemplate(kind: ReceiptKind, raw: unknown): TemplateConf
   }
   for (const b of defaultTemplate(kind).blocks) {
     if (!seen.has(b.key)) {
-      blocks.push({ key: b.key, show: b.show });
+      // The USD total belongs under Total, where it prints, rather than after the footer.
+      const total = b.key === "total_usd" ? blocks.findIndex((x) => x.key === "total") : -1;
+      if (total >= 0) blocks.splice(total + 1, 0, { key: b.key, show: b.show });
+      else blocks.push({ key: b.key, show: b.show });
       seen.add(b.key);
     }
   }

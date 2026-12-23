@@ -37,10 +37,16 @@ function toModifiers(raw: unknown): SelectedModifier[] {
   });
 }
 
+function removedIngredientsOf(raw: unknown): string[] {
+  const list = asRecord(raw).removed_menu_ingredients;
+  return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+}
+
 function toLine(raw: unknown): BillLine | null {
   const r = asRecord(raw);
   const id = strOrNull(r.id);
   if (!id) return null;
+  const removed = removedIngredientsOf(r.customization_json);
   return {
     id,
     // Phase D — for re-opening the modifier chooser when editing a sent line.
@@ -55,6 +61,7 @@ function toLine(raw: unknown): BillLine | null {
     // Server-assigned. Defaults to 1 only because pre-m218 rows predate batching.
     batch_no: num(r.batch_no, 1),
     modifiers: toModifiers(r.pos_order_item_modifiers),
+    ...(removed.length > 0 ? { removed_ingredients: removed } : {}),
   };
 }
 
@@ -133,7 +140,7 @@ export async function loadTableBill(input: {
     .from("pos_orders")
     .select(
       "id, order_number, status, payment_status, pos_entity_version, shift_id, branch_id, tenant_id, subtotal, discount_amount, total_amount, primary_currency_snapshot, usd_to_lbp_rate_snapshot, created_at, " +
-        "pos_order_items(id, menu_item_id, name_snapshot, quantity, base_price, modifiers_total, final_unit_price, line_total, kitchen_note, batch_no, " +
+        "pos_order_items(id, menu_item_id, name_snapshot, quantity, base_price, modifiers_total, final_unit_price, line_total, kitchen_note, batch_no, customization_json, " +
         "pos_order_item_modifiers(modifier_group_id, modifier_option_id, name_snapshot, price_delta, quantity))",
     )
     .eq("tenant_id", input.tenantId)

@@ -341,8 +341,10 @@ test("the receipt document carries exactly the fields the renderer needs", () =>
     "address", "at", "balanceDue", "branchName", "businessName", "change", "currency", "customerName",
     "customerPhone", "deliveryAddress", "deliveryFee", "discount", "footer", "lines", "method",
     "orderNumber", "orderType", "paid", "paidAmount", "paymentStatus", "phone", "qr", "seats", "sections",
-    "shiftRef", "staffName", "subtotal", "tableName", "tenderCurrency", "tenderTotal", "tendered", "total", "welcome",
+    "shiftRef", "staffName", "subtotal", "tableName", "tenderCurrency", "tenderTotal", "tendered", "total", "totalUsd", "welcome",
   ]);
+  // 1.0.44 - the USD total: null unless an LBP receipt carries its order's saved rate.
+  assert.equal(doc.totalUsd, null);
   // The branding defaults to null/absent, so a caller written before the designer
   // existed produces exactly the document it always did.
   assert.equal(doc.sections, null);

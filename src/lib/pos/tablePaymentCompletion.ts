@@ -30,6 +30,7 @@ import type { CurrencyCode } from "@/lib/currency";
 import type { PaymentMethod } from "@/lib/pos/payments";
 import type { TablePaymentResult } from "@/lib/pos/tablePayment";
 import type { TableBill, TableSummary } from "@/types/tables";
+import { singleSavedRate } from "@/lib/pos/savedRate";
 import { billCollected, billDue, unpaidBillView } from "@/lib/pos/tableBill";
 
 export type TableCompletionStep =
@@ -202,6 +203,7 @@ export function buildTablePaymentReceipt(input: TableReceiptInput): ReceiptData 
     tendered,
     change,
     exchangeRate: input.result?.exchange_rate ?? input.bill.orders[0]?.exchange_rate ?? null,
+    savedRate: singleSavedRate(input.bill.orders),
     shiftRef: input.shiftId ? input.shiftId.slice(0, 8) : null,
   });
 }
@@ -276,6 +278,7 @@ export function buildTableBillReceipt(input: TableBillReceiptInput): ReceiptData
     total,
     tenderCurrency: null,
     exchangeRate: input.bill.orders[0]?.exchange_rate ?? null,
+    savedRate: singleSavedRate(input.bill.orders),
     shiftRef: input.shiftId ? input.shiftId.slice(0, 8) : null,
   });
 }
@@ -345,6 +348,7 @@ export function buildSplitSettlementReceipt(input: SplitSettlementReceiptInput):
     total: input.result.amount,
     tenderCurrency: null,
     exchangeRate: input.rate,
+    savedRate: input.rate,
     shiftRef: input.shiftId ? input.shiftId.slice(0, 8) : null,
   });
 }
@@ -442,6 +446,7 @@ export function buildTableOnAccountReceipt(input: TableOnAccountReceiptInput): R
     // A receivable takes no cash tender at the drawer, so no tender/change block.
     tenderCurrency: null,
     exchangeRate: input.bill.orders[0]?.exchange_rate ?? null,
+    savedRate: singleSavedRate(input.bill.orders),
     shiftRef: input.shiftId ? input.shiftId.slice(0, 8) : null,
   });
 }
