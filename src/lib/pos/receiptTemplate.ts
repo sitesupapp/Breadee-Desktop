@@ -86,6 +86,7 @@ export const BLOCK_CATALOG: BlockSpec[] = [
   { key: "subtotal", label: "Subtotal", kinds: ["customer"], support: "printed" },
   { key: "discount", label: "Discount", kinds: ["customer"], support: "printed" },
   { key: "total", label: "Total", kinds: ["customer"], support: "printed" },
+  { key: "total_usd", label: "Show Total in USD", kinds: ["customer"], support: "printed" },
   // On-account paid/balance appear on the ON-SCREEN receipt (ReceiptPreview reads
   // the ReceiptData figures directly), but the NATIVE thermal renderer has no
   // field for them yet, so the catalog stays honest: these are not_printed until
@@ -113,7 +114,7 @@ export function defaultTemplate(kind: ReceiptKind): TemplateConfig {
     blocks: catalogFor(kind).map((b) => ({
       key: b.key,
       // The web ships the kitchen footer OFF and everything else ON.
-      show: !(kind === "kitchen" && b.key === "footer"),
+      show: b.key !== "total_usd" && !(kind === "kitchen" && b.key === "footer"),
     })),
     size: "normal",
   };
