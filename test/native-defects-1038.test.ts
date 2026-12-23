@@ -321,10 +321,14 @@ test("RELEASE 1.0.41 (production): customer note in latest.json + release body, 
   assert.match(read("src", "lib", "whatsNew.ts"), /WHATS_NEW_VERSION = "1\.0\.43"/);
 });
 
-test("BUG 5: an offline quantity INCREASE of a sent line is a new round (never the version-checked line edit); decrease / remove stay audited edits", () => {
+test("Sent-line increases await explicit Submit Round online and offline, reductions stay audited", () => {
   const ws = read("src", "screens", "pos", "DineInWorkspace.tsx");
-  assert.match(ws, /if \(newQuantity > line\.quantity\) \{\s*await sendExtraQuantityOffline\(line, newQuantity - line\.quantity\);\s*return;\s*\}/);
-  assert.match(ws, /const extraLine = additionalRoundLineFor\(line, extra, sentLocal\);/);
-  assert.match(ws, /if \(!input\.offlineScope \|\| !selected \|\| roundInFlight\.current\) return;/, "one click = one round (shared in-flight latch)");
+  const queue = ws.slice(ws.indexOf("const queueExtraQuantity"), ws.indexOf("// --- Level 2D: settlement"));
+  assert.ok(ws.includes("await queueExtraQuantity(line, newQuantity - line.quantity)"));
+  assert.ok(queue.includes("roundInFlight.current"));
+  assert.ok(queue.includes("buffer.addLine("));
+  assert.ok(queue.includes('setView("add_items")'));
+  assert.doesNotMatch(queue, /sendRoundOffline|onKitchenBatch|editOrderLine|submitRound/);
+  assert.equal(ws.split("sendRoundOffline(").length - 1, 1);
   assert.match(ws, /if \(next < line\.quantity\) setReasonPrompt\(\{ kind: "quantity", line, newQuantity: next \}\);/, "a reduction stays audited");
 });
