@@ -28,6 +28,8 @@ import { foldBill } from "@/lib/pos/tableBill";
 import { pendingDemandFor, planSentLineChange } from "@/lib/pos/pendingDemand";
 import { splitAttemptOpId, clearSplitAttempt, forgetSplitAttemptMemory } from "@/lib/pos/splitAttempt";
 import { canCheckBill, reconcileCheckBill, useCheckBill, withCheckBill } from "@/state/checkBill";
+import { __resetCheckBillSyncForTests, checkBillServer, syncCheckBills, type CheckBillServer } from "@/lib/pos/checkBillSync";
+import { PosRpcError } from "@/lib/pos/rpc";
 import { readSavedRate, singleSavedRate } from "@/lib/pos/savedRate";
 import { receiptUsdTotal, sampleReceipt } from "@/lib/receipt";
 import { defaultTemplate, normalizeTemplate, toggleBlock, visibleBlocks } from "@/lib/pos/receiptTemplate";
@@ -61,6 +63,7 @@ beforeEach(async () => {
   storage.clear();
   useCart.getState().reset();
   useCheckBill.getState().use({ tenantId: null, branchId: null });
+  __resetCheckBillSyncForTests();
   forgetSplitAttemptMemory();
   __resetRoundSlipLedgerForTests();
 });
@@ -314,6 +317,156 @@ test("FEATURE-01: Check Bill has no way to reach money, rounds, printing or the 
   const store = read("src/state/checkBill.ts").replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.deepEqual([...store.matchAll(/^import .* from "(.*)";$/gm)].map((m) => m[1]).sort(), ["@/types/tables", "zustand"]);
   assert.doesNotMatch(store, /rpc|fetch\(|supabase|submit|settle/i);
+});
+
+// --- shared by the terminals of one unit. The server's own rules are proved against a real PostgreSQL with the
+// migration (Breadee repository, supabase/tests/pos-check-bill); here a small stand-in answers.
+
+const cb = () => useCheckBill.getState();
+const orange = (rows = [row()]) => withCheckBill(rows, cb().marks, null).filter((t) => t.check_bill).map((t) => t.id);
+/** Another till: it has none of this one's storage. */
+const otherTill = () => { storage.clear(); cb().use({ tenantId: null, branchId: null }); cb().use(SC); };
+const restart = () => { cb().use({ tenantId: null, branchId: null }); cb().use(SC); };
+function backend(over: Partial<CheckBillServer> = {}) {
+  const on = new Map<string, { table_id: string; order_number: string; opened_at: string | null; total: number | null }>();
+  const heard: { n: string; on: boolean; own: boolean; age: number }[] = [];
+  const api: CheckBillServer = {
+    set: async (_b, a, age) => {
+      heard.push({ n: a.orderNumber, on: a.on, own: a.own, age });
+      if (a.on) on.set(a.orderNumber, { table_id: "T1", order_number: a.orderNumber, opened_at: a.openedAt, total: a.total });
+      else on.delete(a.orderNumber);
+    },
+    state: async () => [...on.values()],
+    ...over,
+  };
+  const sync = (rows = [row()], busy: string[] = []) => syncCheckBills(() => ({ branchId: "b1", rows, busy: new Set(busy) }), api);
+  return { on, heard, sync };
+}
+
+test("FEATURE-01 shared: orange on one till is orange on the other, and red again everywhere when an item is added", async () => {
+  const be = backend();
+  cb().use(SC);
+  cb().mark(row());
+  assert.equal(await be.sync(), false);
+  assert.deepEqual(cb().outbox, {}, "told once, nothing left to send");
+  assert.deepEqual(orange(), ["T1"]);
+  otherTill();
+  assert.deepEqual(orange(), []);
+  await be.sync();
+  assert.deepEqual(orange(), ["T1"], "the other till shows it");
+  cb().reconcile([row()]);
+  assert.deepEqual(orange(), ["T1"], "and keeps it through a floor reload");
+  cb().clear("T1"); // what an unsent item on this till does
+  await be.sync();
+  assert.deepEqual([...be.on], [], "the server knows");
+  assert.deepEqual(be.heard.map((h) => h.on), [true, false]);
+});
+
+test("FEATURE-01 shared: a bill the server no longer names is red here, and the floor is read again once", async () => {
+  const be = backend();
+  cb().use(SC);
+  cb().mark(row());
+  await be.sync();
+  be.on.clear(); // settled, added to, or taken back on another till
+  assert.equal(await be.sync(), true, "the floor on screen is behind");
+  assert.deepEqual(orange(), []);
+  assert.equal(await be.sync(), false);
+  // Marked on a table this floor does not show there yet: one re-read, never a loop.
+  be.on.set("261223-0010", { table_id: "T9", order_number: "261223-0010", opened_at: null, total: 1_800_000 });
+  assert.equal(await be.sync(), true);
+  assert.equal(await be.sync(), false);
+});
+
+test("FEATURE-01 shared: offline it works alone, survives a restart, and is told with its real age on reconnect", async () => {
+  let up = false;
+  const be = backend();
+  const down: CheckBillServer = { set: async () => { throw new Error("Failed to fetch"); }, state: async () => { throw new Error("Failed to fetch"); } };
+  const run = () => (up ? be.sync() : syncCheckBills(() => ({ branchId: "b1", rows: [row()], busy: new Set<string>() }), down));
+  cb().use(SC);
+  cb().mark(row());
+  await run();
+  assert.deepEqual(orange(), ["T1"]);
+  restart();
+  cb().reconcile([row()]);
+  assert.deepEqual(orange(), ["T1"], "after a restart, still offline");
+  const kept = cb().outbox["261223-0010"];
+  useCheckBill.setState({ outbox: { "261223-0010": { ...kept, at: kept.at - 60_000 } } });
+  up = true;
+  await run();
+  assert.equal(be.heard.length, 1);
+  assert.ok(be.heard[0].age >= 60_000 && be.heard[0].age < 90_000, "the server can tell it is an old wish");
+  // Only the LAST wish about a bill is ever sent.
+  cb().clear("T1"); cb().mark(row()); cb().clear("T1");
+  await run();
+  assert.deepEqual(be.heard.map((h) => h.on), [true, false]);
+});
+
+test("FEATURE-01 shared: a wish waits for this till's own unsent round, and a bill opened offline is told once it has a number", async () => {
+  const be = backend();
+  cb().use(SC);
+  cb().mark(row());
+  await be.sync([row()], ["T1"]);
+  assert.equal(be.heard.length, 0, "not before the round is in");
+  assert.deepEqual(orange(), ["T1"], "and the mark here is not lost meanwhile");
+  await be.sync();
+  assert.deepEqual(be.heard.map((h) => [h.on, h.own]), [[true, true]]);
+
+  otherTill();
+  const fresh = backend();
+  cb().mark(row({ order_number: null, opened_at: null }));
+  assert.deepEqual(cb().outbox, {}, "nothing to name yet");
+  cb().reconcile([row({ order_number: null, opened_at: null })]);
+  cb().reconcile([row({ order_number: "261223-0044" })]);
+  await fresh.sync([row({ order_number: "261223-0044" })]);
+  assert.deepEqual(fresh.heard.map((h) => [h.n, h.on, h.own]), [["261223-0044", true, true]]);
+});
+
+test("FEATURE-01 shared: this till's own unsent round is never painted orange by an older mark", async () => {
+  const be = backend();
+  be.on.set("261223-0010", { table_id: "T1", order_number: "261223-0010", opened_at: null, total: 1_800_000 });
+  cb().use(SC);
+  await be.sync([row({ total: 2_700_000 })], ["T1"]);
+  assert.deepEqual(cb().marks, {});
+});
+
+test("FEATURE-01 shared: a Breadee server without the functions leaves it working on this till, and is not asked every time", async () => {
+  let asked = 0;
+  const gone = async () => { asked += 1; throw new PosRpcError("pos_check_bill_set", "Could not find the function", { status: 404, code: "PGRST202" }); };
+  const old: CheckBillServer = { set: gone, state: gone };
+  cb().use(SC);
+  cb().mark(row());
+  for (let i = 0; i < 3; i += 1) assert.equal(await syncCheckBills(() => ({ branchId: "b1", rows: [row()], busy: new Set() }), old), false);
+  assert.equal(asked, 1);
+  assert.deepEqual(orange(), ["T1"]);
+});
+
+test("FEATURE-01 shared: a refused wish is dropped, not repeated; a change of branch mid-way changes nothing here", async () => {
+  let asked = 0;
+  const no: CheckBillServer = { set: async () => { asked += 1; throw new PosRpcError("pos_check_bill_set", "no", { status: 403, code: "42501" }); }, state: async () => [] };
+  cb().use(SC);
+  cb().mark(row());
+  const input = () => ({ branchId: "b1", rows: [row()], busy: new Set<string>() });
+  await syncCheckBills(input, no);
+  await syncCheckBills(input, no);
+  assert.equal(asked, 1);
+  assert.deepEqual(orange(), []);
+  const slow: CheckBillServer = { set: async () => undefined, state: async () => { cb().use({ tenantId: "t1", branchId: "b2" }); return [{ table_id: "T1", order_number: "261223-0010", opened_at: null, total: 1 }]; } };
+  assert.equal(await syncCheckBills(input, slow), false);
+  assert.deepEqual(cb().marks, {}, "branch b2 never receives an answer about b1");
+  assert.equal(await syncCheckBills(input, slow), false);
+});
+
+test("FEATURE-01 shared: the only two calls it can make, with the bill it is about", async () => {
+  const calls: [string, Record<string, unknown>][] = [];
+  const api = checkBillServer({ rpc: async (name: string, args: Record<string, unknown>) => { calls.push([name, args]); return { data: name.endsWith("state") ? { marks: [] } : { ok: true }, error: null }; } });
+  cb().use(SC);
+  cb().mark(row());
+  await syncCheckBills(() => ({ branchId: "b1", rows: [row()], busy: new Set() }), api);
+  assert.deepEqual(calls.map((c) => c[0]), ["pos_check_bill_set", "pos_check_bill_state"]);
+  const p = calls[0][1].p_payload as Record<string, unknown>;
+  assert.deepEqual({ ...p, age_ms: 0 }, { branch_id: "b1", order_number: "261223-0010", opened_at: "2026-12-23T08:00:00.000Z", total: 1_800_000, on: true, own_work: false, age_ms: 0 });
+  const src = read("src/lib/pos/checkBillSync.ts");
+  assert.deepEqual([...new Set([...src.matchAll(/"(pos_\w+|[a-z]+_rpc)"/g)].map((m) => m[1]))].sort(), ["pos_check_bill_set", "pos_check_bill_state"]);
 });
 
 // ================================================================= FEATURE-02

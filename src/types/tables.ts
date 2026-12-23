@@ -67,8 +67,8 @@ export type TableSummary = {
    *  never got migration 20261013200551), so `pos_entity_version` is the parser's placeholder 0 and must
    *  never be sent as a CAS token. Undefined (fixtures / older callers) means the version is real. */
   pos_entity_version_known?: boolean;
-  /** 1.0.44 (FEATURE-01) — DISPLAY ONLY: this terminal marked the table's open bill "Check Bill"
-   *  (`state/checkBill`). Never set by the server and never read by a money path. */
+  /** 1.0.44 (FEATURE-01) — DISPLAY ONLY: the table's open bill is marked "Check Bill"
+   *  (`state/checkBill`). Added on the desktop, never part of `pos_table_map`, never read by a money path. */
   check_bill?: boolean;
 };
 

@@ -82,7 +82,7 @@ test("the block catalog matches the web app's keys and kinds exactly", () => {
     ["subtotal", ["customer"]],
     ["discount", ["customer"]],
     ["total", ["customer"]],
-    // 1.0.44 - Desktop first: the web designer does not list this key yet.
+    // 1.0.44 - the web designer lists the same key (branch fix/web-1044-dinein-pilot).
     ["total_usd", ["customer"]],
     ["paid", ["customer"]],
     ["balance", ["customer"]],
@@ -136,6 +136,15 @@ test("blocks the desktop cannot draw are still carried through a save", () => {
   const visible = visibleBlocks(config);
   assert.ok(!visible.includes("logo"));
   assert.ok(!visible.includes("loyalty"));
+});
+
+test("1.0.44: the web's tax and charge blocks survive a desktop save in place, and are never added by the desktop", () => {
+  const stored = { blocks: [{ key: "discount", show: true }, { key: "taxes", show: false }, { key: "tip", show: true }, { key: "total", show: true }] };
+  const config = normalizeTemplate("customer", stored);
+  assert.deepEqual(config.blocks.slice(0, 5).map((b) => [b.key, b.show]), [["discount", true], ["taxes", false], ["tip", true], ["total", true], ["total_usd", false]]);
+  assert.ok(!visibleBlocks(config).includes("tip"), "the desktop does not print them");
+  assert.ok(!normalizeTemplate("customer", { blocks: [] }).blocks.some((b) => b.key === "taxes"));
+  assert.ok(!normalizeTemplate("kitchen", stored).blocks.some((b) => b.key === "taxes"));
 });
 
 test("normalisation keeps stored order, drops the wrong kind, and appends new blocks", () => {

@@ -1,4 +1,4 @@
-﻿// The Level 3D operational surface: queue, detail, edit, cancel/refund, receipt.
+// The Level 3D operational surface: queue, detail, edit, cancel/refund, receipt.
 //
 // The adapter's own contract is proved in `pos-delivery-order-management`. What
 // is proved HERE is that the screens reach it correctly, because every safety
@@ -729,7 +729,9 @@ test("Level 3D's screens add no RPC of their own, and never the item remover", (
   //   no-direct-callPosRpc check below still holds).
   // 57 -> 58 for Desktop 1.0.40 (BUG 08) pos_payout_accounting_capability (read-only probe, called from
   //   lib/pos/payouts.ts, NOT these delivery screens — the no-direct-callPosRpc check below still holds).
-  assert.equal(names.length, 58);
+  // 58 -> 60 for Desktop 1.0.44 (FEATURE-01) pos_check_bill_set + pos_check_bill_state (shared Check Bill marker, called
+  //   from lib/pos/checkBillSync.ts, NOT these delivery screens; the no-direct-callPosRpc check below still holds).
+  assert.equal(names.length, 60);
   assert.ok(names.includes("pos_edit_order"));
   assert.ok(names.includes("pos_void_order"));
   assert.ok(names.includes("pos_set_delivery_ops"));
