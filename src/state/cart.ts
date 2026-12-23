@@ -94,6 +94,7 @@ type CartState = {
   /**
    * 1.0.44 - what was sent under `clientOpId` while no answer has come back. Breadee answers a repeated operation
    * id with its FIRST result, so a retry has to be that same round: anything added since waits as the next one.
+   * Ends with the round: it never outlives an emptied buffer that somebody claims.
    */
   attempt: { opId: string; lines: CartLine[] } | null;
 
@@ -118,8 +119,8 @@ type CartState = {
   beginRound: (opId: string) => { sending: CartLine[]; first: CartLine[] | null };
   /** Breadee refused the round outright, so nothing was kept under its id and it may change freely. */
   roundRefused: () => void;
-  /** `sent` is on the bill. What was added meanwhile stays buffered as a new round; its line count is returned. */
-  completeRound: (sent: CartLine[]) => number;
+  /** `onBill` is on the bill. What is buffered beyond it stays as a new round; its line count is returned. */
+  completeRound: (onBill: CartLine[]) => number;
   /** rc.10 — the current lines were durably captured (offline Send). */
   markDurable: () => void;
   /** rc.10 — release the buffer ONLY if it belongs to `owner` (a settled/closed context's leftovers). */
@@ -200,17 +201,21 @@ function sameConfiguration(a: CartLine, menuItemId: string, basePrice: number, m
   return mine.every((id, i) => id === theirs[i]);
 }
 
-/** What `now` holds beyond `sent`, or null when a sent line was reduced, removed or changed. */
-function addedSince(sent: CartLine[], now: CartLine[]): CartLine[] | null {
-  const same = (a: CartLine, b: CartLine) =>
-    (a.kitchen_note ?? "") === (b.kitchen_note ?? "") && JSON.stringify(a.modifiers) === JSON.stringify(b.modifiers) && sameRemovals(a.removed_ingredients, b.removed_ingredients);
-  for (const s of sent) {
-    const n = now.find((l) => l.key === s.key);
-    if (!n || n.quantity < s.quantity || !same(s, n)) return null;
-  }
+/** What `now` holds beyond `sent`. */
+function beyond(sent: CartLine[], now: CartLine[]): CartLine[] {
   return now.flatMap((l) => {
     const more = l.quantity - (sent.find((s) => s.key === l.key)?.quantity ?? 0);
     return more > 0 ? [{ ...l, quantity: more }] : [];
+  });
+}
+
+/** True when nothing already sent was reduced, removed or changed: `now` only adds to it. */
+function onlyAdds(sent: CartLine[], now: CartLine[]): boolean {
+  const same = (a: CartLine, b: CartLine) =>
+    (a.kitchen_note ?? "") === (b.kitchen_note ?? "") && JSON.stringify(a.modifiers) === JSON.stringify(b.modifiers) && sameRemovals(a.removed_ingredients, b.removed_ingredients);
+  return sent.every((s) => {
+    const n = now.find((l) => l.key === s.key);
+    return n !== undefined && n.quantity >= s.quantity && same(s, n);
   });
 }
 
@@ -227,7 +232,10 @@ export const useCart = create<CartState>((set, get) => ({
   claim: (owner) => {
     const state = get();
     if (state.lines.length === 0) {
-      set({ owner });
+      // 1.0.44 - an emptied buffer may still hold the operation id of a round nobody answered. Whoever starts here
+      // starts a NEW round: under the old id Breadee would answer with the old one and these items would never reach
+      // a bill. With the id goes the undo, which would bring that round's line back.
+      set(state.attempt ? { owner, clientOpId: null, attempt: null, lastRemoved: null } : { owner });
       return true;
     }
     if (sameOwner(state.owner, owner)) return true;
@@ -358,14 +366,14 @@ export const useCart = create<CartState>((set, get) => ({
       set({ attempt: { opId, lines } });
       return { sending: lines, first: null };
     }
-    return { sending: addedSince(attempt.lines, lines) ? attempt.lines : lines, first: attempt.lines };
+    return { sending: onlyAdds(attempt.lines, lines) ? attempt.lines : lines, first: attempt.lines };
   },
 
   roundRefused: () => set({ attempt: null }),
 
-  completeRound: (sent) => {
+  completeRound: (onBill) => {
     const s = get();
-    const rest = addedSince(sent, s.lines) ?? [];
+    const rest = beyond(onBill, s.lines);
     if (rest.length === 0) s.reset();
     else set({ lines: rest, selectedKey: rest[0].key, clientOpId: newClientOpId(), savedOrder: null, lastRemoved: null, durable: false, attempt: null });
     return rest.length;

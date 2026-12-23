@@ -653,6 +653,14 @@ export function useDineInWorkspace(input: {
     return { allowed: true, reason: null };
   }, [pos.access, hasOpenShift, selected, input.online, input.offlineReady, input.offlineReadyMissing, input.offlineScope, settleSyncHoldReason, serverOffOwnershipReason]);
 
+  /** Lines currently buffered FOR THIS TABLE. Another owner's lines are not ours. */
+  const roundLines = useMemo(
+    () =>
+      selected && cart.owner?.kind === "table" && cart.owner.tableId === selected.id ? input.cartLines : [],
+    [selected, cart.owner, input.cartLines],
+  );
+  const hasUnsentRound = roundLines.length > 0;
+
   // Level 2C gates. Each combines the permission-map answer with the desktop's
   // own preconditions (shift, connection, an actual bill to act on).
   const opGates = useMemo(() => {
@@ -687,13 +695,15 @@ export function useDineInWorkspace(input: {
     };
     // 1.0.41 (F-OWN) — offline, a table this terminal does not serve is view-only (permission still first).
     const owned = (g: Gate): Gate => (g.allowed && serverOffOwnershipReason ? { allowed: false, reason: serverOffOwnershipReason } : g);
+    // 1.0.44 - a waiting extra would outlive the bill and turn up on the next guests' round.
+    const settledRound = (g: Gate): Gate => (g.allowed && hasUnsentRound ? { allowed: false, reason: UNSENT_ROUND_REASON } : g);
     return {
       move: owned(unsynced(historical(offlineAware(canMoveTable(pos.access), "move")))),
-      close: tableOpGate({ kind: "close", permitted: canCloseTable(pos.access), ...common }),
-      clear: tableOpGate({ kind: "clear", permitted: canClearTable(pos.access), ...common }),
+      close: settledRound(tableOpGate({ kind: "close", permitted: canCloseTable(pos.access), ...common })),
+      clear: settledRound(tableOpGate({ kind: "clear", permitted: canClearTable(pos.access), ...common })),
       merge: owned(unsynced(historical(offlineAware(canMergeTables(pos.access), "merge")))),
     };
-  }, [pos.access, selected, hasOpenShift, input.online, offlineProjOn, input.offlineReadyMissing, historicalShiftlessReason, structuralHold, serverOffOwnershipReason]);
+  }, [pos.access, selected, hasOpenShift, input.online, offlineProjOn, input.offlineReadyMissing, historicalShiftlessReason, structuralHold, serverOffOwnershipReason, hasUnsentRound]);
 
   // Phase C/D — offline capture is live when the backend is unreachable AND the device is
   // hydrated for offline Dine-In. Declared HERE (above the payment gate + the provisional bill)
@@ -724,14 +734,6 @@ export function useDineInWorkspace(input: {
   /** The bill the settle path acts on: the local provisional bill when capturing offline, else
    *  the authoritative server bill. */
   const settleBill = offlineCapture ? offlineBill : tables.bill;
-
-  /** Lines currently buffered FOR THIS TABLE. Another owner's lines are not ours. */
-  const roundLines = useMemo(
-    () =>
-      selected && cart.owner?.kind === "table" && cart.owner.tableId === selected.id ? input.cartLines : [],
-    [selected, cart.owner, input.cartLines],
-  );
-  const hasUnsentRound = roundLines.length > 0;
 
   /**
    * THE payment gate. Computed once, here, and handed to every surface that can
@@ -1295,9 +1297,10 @@ export function useDineInWorkspace(input: {
       // Track-C engine (durable op + draft), print locally, then clear the cart ONLY after
       // the durable capture succeeded. The online branch below is unchanged.
       if (offlineCapture && input.offlineScope) {
-        // An online try nobody answered is captured as that same round, under its id (see `CartState.attempt`).
+        // An online try nobody answered is captured as exactly that round, under its id (see `CartState.attempt`):
+        // whether Breadee took it is only known on sync, and it would then answer with those lines, not with others.
         const unanswered = useCart.getState().attempt;
-        const submitted = unanswered ? useCart.getState().beginRound(unanswered.opId).sending : useCart.getState().lines;
+        const submitted = unanswered?.lines ?? useCart.getState().lines;
         const draft = await offlineSessionForSelected();
         if (!draft) return;
         // 1.0.38 — STAGE (replace the unsent lines), never append: a retried Send after a failure that
@@ -1376,8 +1379,8 @@ export function useDineInWorkspace(input: {
         submit: submitOrder,
         // Accepted. Only now does the buffer go - and with it the operation id,
         // so the NEXT round mints a fresh one.
-        clearBuffer: () => {
-          waiting = useCart.getState().completeRound(sending);
+        clearBuffer: (saved) => {
+          waiting = useCart.getState().completeRound(saved.idempotent && first ? first : sending);
         },
         refresh: async () => {
           await tables.refresh(ctx);

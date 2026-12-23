@@ -200,7 +200,8 @@ export type RoundOutcome =
 export async function performRound(
   input: BuildRoundInput & {
     submit: (payload: ReturnType<typeof buildRoundPayload>) => Promise<SubmitOrderResult>;
-    clearBuffer: () => void;
+    /** Accepted. Gets Breadee's answer, so the caller knows whether an earlier try was the one that counted. */
+    clearBuffer: (saved: SubmitOrderResult) => void;
     refresh: () => Promise<void>;
   },
 ): Promise<RoundOutcome> {
@@ -222,7 +223,7 @@ export async function performRound(
     return { ok: false, error, steps };
   }
 
-  input.clearBuffer();
+  input.clearBuffer(saved);
   steps.push("clear-buffer");
   await input.refresh();
   steps.push("refresh");

@@ -200,6 +200,37 @@ test("BUG-01: a round nobody answered is retried as that same round; an extra ad
   assert.deepEqual([c().lines, c().owner, c().clientOpId, c().attempt], [[], null, null, null]);
 });
 
+test("BUG-01: the id of an unanswered round never reaches another table or another round", () => {
+  const c = () => useCart.getState();
+  c().claim({ kind: "table", tableId: "T1" });
+  const key = c().addLine(pendingDemandFor(line(), 2)!);
+  const id = c().ensureOpId();
+  c().beginRound(id);
+  c().removeLine(key);
+  c().undoRemove();
+  assert.equal(c().beginRound(id).first?.length, 1, "an undo on the same table is still that round");
+  c().removeLine(key);
+  assert.equal(c().claim({ kind: "table", tableId: "T2" }), true);
+  assert.deepEqual([c().attempt, c().clientOpId, c().lastRemoved], [null, null, null]);
+  c().addLine(pendingDemandFor(line(), 1)!);
+  assert.notEqual(c().ensureOpId(), id);
+});
+
+test("BUG-01: an item added while another line was reduced is not lost when Breadee already had the round", () => {
+  const c = () => useCart.getState();
+  c().claim({ kind: "table", tableId: "T1" });
+  const burger = c().addLine(pendingDemandFor(line(), 3)!);
+  const id = c().ensureOpId();
+  c().beginRound(id);
+  c().setQuantity(burger, 1);
+  c().addLine(pendingDemandFor(line({ menu_item_id: "22222222-2222-4222-8222-222222222222", name: "Cola" }), 1)!);
+  const { sending, first } = c().beginRound(id);
+  assert.deepEqual(sending.map((l) => l.quantity), [1, 1], "the cashier's version, in case Breadee never had the first");
+  // Breadee answers "already sent": the bill holds three burgers and no cola.
+  assert.equal(c().completeRound(first!), 1);
+  assert.deepEqual(c().lines.map((l) => [l.name, l.quantity]), [["Cola", 1]]);
+});
+
 test("BUG-01: only an outright refusal frees the round to change; a lost answer never does", () => {
   const err = (status: number | null) => new PosRpcError("pos_submit_order", "x", { status });
   for (const s of [400, 404, 409, 422]) assert.equal(roundWasRefused(err(s)), true, String(s));
@@ -239,7 +270,7 @@ test("BUG-01: an extra that still waits is never left out of a payment - Pay, On
   assert.equal(UNSENT_ROUND_REASON, "Submit or discard the unsent round first.");
   const ws = read("src/screens/pos/DineInWorkspace.tsx");
   const part = (a: string, b: string) => ws.slice(ws.indexOf(a), ws.indexOf(b, ws.indexOf(a)));
-  for (const p of [part("const payGate: Gate", "const select ="), part("const splitGate =", "const projectionSplit"), part("const checkBillGate", "const toggleCheckBill")])
+  for (const p of [part("const payGate: Gate", "const select ="), part("const splitGate =", "const projectionSplit"), part("const settledRound =", "return {"), part("const checkBillGate", "const toggleCheckBill")])
     assert.match(p, /hasUnsentRound[^\n]*UNSENT_ROUND_REASON/);
   assert.match(part("const confirmTableOnAccount", "tableOnAccountOffline({"), /!payGate\.allowed\) return/);
   assert.match(part("const sendRound = useCallback(", "const queueExtra"), /unansweredOpId: unanswered\?\.opId/);
