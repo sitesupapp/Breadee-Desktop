@@ -1,0 +1,23 @@
+name: Dine-in pilot checks
+on:
+  push:
+    branches: ["ci/desktop-1044-dinein-pilot-verify"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npx --no-install tsc -b
+      - run: npm test
+        if: always()
+      - run: cargo check --locked --tests --manifest-path src-tauri/Cargo.toml
+        if: always()
