@@ -1,3 +1,12 @@
+import { hasValidRate, convertLbpToUsd } from "@/lib/currency";
+
+export function receiptUsdTotal(data: { currency: string; total: number; exchangeRate?: number | null }, sections?: readonly string[] | null): number | null {
+  if (!sections?.includes("total_usd") || !sections.includes("total") || data.currency !== "LBP" ||
+      !Number.isFinite(data.total) || !hasValidRate(data.exchangeRate)) return null;
+  const usd = convertLbpToUsd(data.total, data.exchangeRate);
+  return Number.isFinite(usd) ? usd : null;
+}
+
 // Receipt DATA model + builder. Pure and framework-agnostic.
 //
 // This drives the on-screen preview today. The shape is deliberately close to the
