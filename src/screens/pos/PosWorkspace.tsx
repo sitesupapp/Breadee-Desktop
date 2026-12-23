@@ -99,7 +99,7 @@ import type { ReceiptData } from "@/lib/receipt";
 import { useReceipt, shouldShowReceipt } from "@/state/receipt";
 import { useKitchenTicket } from "@/state/kitchenTicket";
 import { buildKitchenTicket, type KitchenSourceLine } from "@/lib/pos/kitchenPrinter";
-import { autoPrintKitchenTicket, autoPrintReceipt } from "@/lib/pos/autoPrintRun";
+import { autoPrintKitchenTicket, autoPrintReceipt, printRoundSlip } from "@/lib/pos/autoPrintRun";
 import type { ResolverOrderSource } from "@/lib/pos/printRouting";
 import { useDineInWorkspace } from "@/screens/pos/DineInWorkspace";
 import { dineInBottomBar } from "@/lib/pos/dineInActions";
@@ -841,6 +841,7 @@ function PosWorkspaceInner() {
             // 1.0.64 — a device-held Dine-In bill names the method its captured settle recorded (display only).
             method: order.payment_status === "paid" ? order.payment_method ?? order.display_method ?? null : null,
             currency: (order.currency ?? currency) as CurrencyCode,
+            exchangeRate: order.currency === "LBP" ? order.usd_to_lbp_rate_snapshot ?? null : null,
             lines,
             subtotal: order.subtotal ?? order.total_amount ?? 0,
             discount: order.discount_amount,
@@ -965,6 +966,7 @@ function PosWorkspaceInner() {
       orderId: string;
       orderNumber: string;
       batchNo?: number | null;
+      replayed?: boolean;
       tableName?: string | null;
       customerName?: string | null;
       orderNote?: string | null;
@@ -1008,6 +1010,14 @@ function PosWorkspaceInner() {
       const eventKey = `${input.orderId}:${input.batchNo ?? 1}`;
       if (presentedTickets.current.has(eventKey)) return;
       presentedTickets.current.add(eventKey);
+
+      if (input.source === "dine_in" && !input.replayed && input.batchNo != null) {
+        void printRoundSlip({
+          ...input, batchNo: input.batchNo, tenantId: tenantId ?? "", branchId: pos.branch.id, access: pos.access,
+        }).then(ok => {
+          if (!ok) toast.push({ tone: "warning", message: "Round saved. Round slip did not print. Check the receipt printer and permissions." });
+        });
+      }
 
       // A submitted batch is new shift activity, whichever route sent it - and
       // for dine-in and delivery this is the call site the order arrives on.
