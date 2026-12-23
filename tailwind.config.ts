@@ -123,6 +123,9 @@ export default {
          * background, always used at a very low alpha (e.g. `bg-floor-dot/10`).
          */
         floor: {
+          free: "#dcfce7", "free-border": "#16a34a", "free-ink": "#14532d",
+          requested: "#ffedd5", "requested-border": "#f97316", "requested-ink": "#7c2d12",
+          occupied: "#fee2e2", "occupied-border": "#ef4444", "occupied-ink": "#7f1d1d",
           active: "#fdeeee",
           "active-border": "#efa6a6",
           "active-ink": "#4c1d1d",
