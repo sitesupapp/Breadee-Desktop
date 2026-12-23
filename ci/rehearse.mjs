@@ -12,7 +12,7 @@ const DATA = join(LOCAL, "app.breadee.desktop");
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = [];
 const say = (ok, what) => { log.push(`${ok ? "ok  " : "FAIL"} ${what}`); console.log(log.at(-1)); if (!ok) process.exitCode = 1; };
-const ps = (c) => execFileSync("powershell", ["-NoProfile", "-Command", c], { encoding: "utf8" }).trim();
+const ps = (c) => execFileSync("pwsh", ["-NoProfile", "-Command", c], { encoding: "utf8" }).trim();
 const exe = () => readdirSync(APPDIR).filter((f) => f.endsWith(".exe") && !/uninstall/i.test(f)).map((f) => join(APPDIR, f))[0];
 const version = () => ps(`(Get-Item '${exe()}').VersionInfo.ProductVersion`);
 

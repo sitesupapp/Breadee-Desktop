@@ -9,6 +9,7 @@
 // Reductions, removals and option changes of the sent quantity keep their audited edit path unchanged.
 
 import { additionalRoundLineFor } from "@/lib/offline/dineinOffline";
+import { PosRpcError } from "@/lib/pos/rpc";
 import type { SelectedModifier } from "@/types/pos";
 import type { BillLine } from "@/types/tables";
 
@@ -82,4 +83,15 @@ export function planSentLineChange(
   if (extra > 0) return { kind: "extra", extra };
   if (chosen.quantity < line.quantity) return { kind: "reduce", quantity: chosen.quantity };
   return { kind: "none" };
+}
+
+/** Why Pay, Split and Check Bill wait: an unsent round is not on the bill, so it would be left out of it. */
+export const UNSENT_ROUND_REASON = "Submit or discard the unsent round first.";
+
+/**
+ * Breadee answered and turned the round down, so nothing was kept under its operation id. A timeout, a dropped
+ * connection, a server fault or an expired sign-in proves nothing: the round may be on the bill already.
+ */
+export function roundWasRefused(e: unknown): boolean {
+  return e instanceof PosRpcError && e.status !== null && e.status >= 400 && e.status < 500 && ![401, 403, 408, 429].includes(e.status);
 }

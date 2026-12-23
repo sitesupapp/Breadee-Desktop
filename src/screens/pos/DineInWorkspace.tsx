@@ -36,7 +36,7 @@ import { findPartlyPaidLine } from "@/lib/pos/tableBill";
 import { canClearTable, canCloseTable, canEditOrders, canManageFloor, canMergeTables, canMoveTable, canOpenTable, canSplitBill, canViewFloor } from "@/lib/pos/access";
 import { buildChangeModifiersPayload, buildSetQuantityPayload, editOrderLine } from "@/lib/pos/orders";
 import { modifierChangeRemovesComponents } from "@/lib/pos/editReason";
-import { pendingDemandFor, planSentLineChange } from "@/lib/pos/pendingDemand";
+import { pendingDemandFor, planSentLineChange, roundWasRefused, UNSENT_ROUND_REASON } from "@/lib/pos/pendingDemand";
 import { offlineRoundIdentity, type RoundSlipLine } from "@/lib/pos/roundSlip";
 import { canCheckBill, useCheckBill, withCheckBill } from "@/state/checkBill";
 import { CHECK_BILL_POLL_MS, syncCheckBills } from "@/lib/pos/checkBillSync";
@@ -725,6 +725,14 @@ export function useDineInWorkspace(input: {
    *  the authoritative server bill. */
   const settleBill = offlineCapture ? offlineBill : tables.bill;
 
+  /** Lines currently buffered FOR THIS TABLE. Another owner's lines are not ours. */
+  const roundLines = useMemo(
+    () =>
+      selected && cart.owner?.kind === "table" && cart.owner.tableId === selected.id ? input.cartLines : [],
+    [selected, cart.owner, input.cartLines],
+  );
+  const hasUnsentRound = roundLines.length > 0;
+
   /**
    * THE payment gate. Computed once, here, and handed to every surface that can
    * start a payment. Nothing downstream re-derives "can pay" from its own parts.
@@ -753,8 +761,10 @@ export function useDineInWorkspace(input: {
     if (g.allowed && historicalShiftlessReason) return { allowed: false, reason: historicalShiftlessReason };
     // 1.0.41 (F-OWN) — offline, never collect a table another terminal serves.
     if (g.allowed && serverOffOwnershipReason) return { allowed: false, reason: serverOffOwnershipReason };
+    // 1.0.44 (BUG-01) - an extra waits for Submit round, so it is not on this bill yet: paying now would leave it unpaid.
+    if (g.allowed && hasUnsentRound) return { allowed: false, reason: UNSENT_ROUND_REASON };
     return g;
-  }, [pos.gates.takePayments, pos.branch.id, selected, settleBill, hasOpenShift, input.online, offlineCapture, paying, settleSyncHoldReason, historicalShiftlessReason, serverOffOwnershipReason]);
+  }, [pos.gates.takePayments, pos.branch.id, selected, settleBill, hasOpenShift, input.online, offlineCapture, paying, settleSyncHoldReason, historicalShiftlessReason, serverOffOwnershipReason, hasUnsentRound]);
 
   const select = useCallback(
     (id: string) => {
@@ -1083,13 +1093,6 @@ export function useDineInWorkspace(input: {
     [pos.branch.id, input.shiftId, selected, input.online],
   );
 
-  /** Lines currently buffered FOR THIS TABLE. Another owner's lines are not ours. */
-  const roundLines = useMemo(
-    () =>
-      selected && cart.owner?.kind === "table" && cart.owner.tableId === selected.id ? input.cartLines : [],
-    [selected, cart.owner, input.cartLines],
-  );
-  const hasUnsentRound = roundLines.length > 0;
   const roundSubtotal = useMemo(() => selectSubtotal(roundLines), [roundLines]);
 
   // Phase C — offline capture is live when the backend is unreachable AND the device is
@@ -1284,12 +1287,17 @@ export function useDineInWorkspace(input: {
     if (!submitGate.allowed) return;
     roundInFlight.current = true;
     setRoundBusy(true);
+    const kept = (n: number) => {
+      if (n > 0) toast.push({ tone: "info", message: "Items added since are still waiting.", detail: "Press Submit round to send them as the next round." });
+    };
     try {
       // PHASE C — OFFLINE branch. Freeze the current cart into a local round through the
       // Track-C engine (durable op + draft), print locally, then clear the cart ONLY after
       // the durable capture succeeded. The online branch below is unchanged.
       if (offlineCapture && input.offlineScope) {
-        const submitted = useCart.getState().lines;
+        // An online try nobody answered is captured as that same round, under its id (see `CartState.attempt`).
+        const unanswered = useCart.getState().attempt;
+        const submitted = unanswered ? useCart.getState().beginRound(unanswered.opId).sending : useCart.getState().lines;
         const draft = await offlineSessionForSelected();
         if (!draft) return;
         // 1.0.38 — STAGE (replace the unsent lines), never append: a retried Send after a failure that
@@ -1300,6 +1308,7 @@ export function useDineInWorkspace(input: {
         const liveShift = useShift.getState().shift;
         const updated = await sendRoundOffline(draft.local_session_id, {
           currentShift: liveShift && input.shiftId === liveShift.id ? { id: liveShift.id, openedAt: liveShift.opened_at ?? null } : null,
+          unansweredOpId: unanswered?.opId ?? null,
         });
         const round = updated.rounds[updated.rounds.length - 1];
         // 1.0.44 - the round's number ON THE BILL (Breadee's rounds first, then this device's). Through 1.0.43 the
@@ -1336,9 +1345,10 @@ export function useDineInWorkspace(input: {
         if (round) {
           input.onRoundSlip({ roundId: round.operation_id, orderRef: identity.orderRef, round: identity.round, tableName: selected.name, lines: submitted.map(slipLine) });
         }
-        useCart.getState().reset(); // clear ONLY after the durable capture succeeded
+        const waiting = useCart.getState().completeRound(submitted); // clear ONLY after the durable capture succeeded
         bumpProj();
         toast.push({ tone: "success", message: "Round sent (offline)", detail: "Saved on this device — it will sync when you reconnect." });
+        kept(waiting);
         return;
       }
       // 1.0.38 (PERF R1) — re-check the shared store before the server path; the cart is kept untouched.
@@ -1353,31 +1363,41 @@ export function useDineInWorkspace(input: {
       // cleared. This - and not a re-read of the bill - is what the kitchen
       // ticket is built from, because the bill contains every earlier round and
       // reprinting those would have the kitchen cook them again.
-      const submitted = useCart.getState().lines;
+      // A retry of a round nobody answered is that same round; what was added since is not in it.
+      const { sending, first } = useCart.getState().beginRound(opId);
+      let waiting = 0;
       // The sequence itself lives in `performRound` so it is testable; this is
       // the same build -> submit -> clear -> refresh order the tests pin.
       const outcome = await performRound({
         ctx: { ...roundCtx, table: selected },
-        lines: useCart.getState().lines,
+        lines: sending,
         clientOpId: opId,
         menu: input.menu,
         submit: submitOrder,
         // Accepted. Only now does the buffer go - and with it the operation id,
         // so the NEXT round mints a fresh one.
-        clearBuffer: () => useCart.getState().reset(),
+        clearBuffer: () => {
+          waiting = useCart.getState().completeRound(sending);
+        },
         refresh: async () => {
           await tables.refresh(ctx);
           await tables.select(selected.id, ctx);
         },
       });
 
-      if (!outcome.ok) throw outcome.error;
+      if (!outcome.ok) {
+        if (roundWasRefused(outcome.error)) useCart.getState().roundRefused();
+        throw outcome.error;
+      }
+      // What is on the bill: a replayed answer is about the round as it was FIRST sent.
+      const submitted = outcome.result.idempotent && first ? first : sending;
 
       // Discount the batch WE just added, or every successful submit would
       // report itself as somebody else's concurrent round.
       setBillChange(describeBillChange(before, useTables.getState().bill, outcome.result.idempotent ? 0 : 1));
       const { message, detail } = roundOutcomeMessage(outcome.result);
       toast.push({ tone: outcome.result.idempotent ? "info" : "success", message, detail });
+      kept(waiting);
 
       // ONLY THIS ROUND. `batch_no` is the server's own number for the batch it
       // just appended, so round 2's ticket is labelled round 2 and contains
@@ -1559,7 +1579,10 @@ export function useDineInWorkspace(input: {
   // A split is a SETTLEMENT, never a new sale. The server (pos_split_settle) owns
   // every figure; this screen re-reads pos_split_state after each split. Gated on
   // pos.split_bill. VERSION_CONFLICT and every other error re-read the bill.
-  const splitGate = useMemo(() => canSplitBill(pos.access), [pos.access]);
+  const splitGate = useMemo(() => {
+    const g = canSplitBill(pos.access);
+    return g.allowed && hasUnsentRound ? { allowed: false, reason: UNSENT_ROUND_REASON } : g;
+  }, [pos.access, hasUnsentRound]);
   const [splitOpen, setSplitOpen] = useState(false);
   const [splitState, setSplitState] = useState<SplitState | null>(null);
   const [splitMethods, setSplitMethods] = useState<SplitPaymentMethod[]>([]);
@@ -2835,7 +2858,7 @@ export function useDineInWorkspace(input: {
   const selectedProj = offlineCapture && offlineProj && selected && offlineProj.tableId === selected.id ? offlineProj : null;
   const checkBillGate: Gate = useMemo(() => {
     if (!canCheckBill(selected)) return { allowed: false, reason: selected?.mixed_currency ? "Bills in more than one currency are settled one at a time." : "There is no open bill." };
-    if (hasUnsentRound) return { allowed: false, reason: "Submit or discard the unsent round first." };
+    if (hasUnsentRound) return { allowed: false, reason: UNSENT_ROUND_REASON };
     return { allowed: true, reason: null };
   }, [selected, hasUnsentRound]);
   const toggleCheckBill = useCallback(() => {

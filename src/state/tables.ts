@@ -145,6 +145,12 @@ export const useTables = create<TableState>((set, get) => ({
       // before a settle synced and finished after it must never count as "after the settle".
       const startedAt = Date.now();
       const map = await loadTableMap(ctx.branchId);
+      // 1.0.44 - Check Bill re-reads the floor by itself, so two reads can overlap: the one that STARTED last wins.
+      const shown = get();
+      if (!shown.offline && shown.lastLoadedAt !== null && shown.lastLoadedAt > startedAt && sameContext(shown.context, ctx)) {
+        set({ loading: false, refreshing: false });
+        return;
+      }
       // Cache only a successful load, so a later offline session has a valid map.
       await cacheTableMap(map, ctx.tenantId, ctx.branchId, startedAt).catch(() => {});
       // A selection that vanished from the refreshed map is dropped safely.
