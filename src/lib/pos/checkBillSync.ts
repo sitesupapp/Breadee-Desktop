@@ -64,6 +64,9 @@ let next: (() => CheckBillSyncInput | null) | null = null;
 let unsupportedAt: number | null = null;
 /** The answer the floor was last re-read for: a floor that cannot catch up is not read again for the same answer. */
 let reReadFor: string | null = null;
+/** When Breadee last answered a wish about a bill (per scope and bill). A wish made while the one before it was still
+ *  travelling must not look older than that one, or the undo would lose to it. */
+const answeredAt = new Map<string, number>();
 
 /**
  * Tell, then listen. Resolves true when the floor on screen is behind the server. Never throws. One at a time: a call
@@ -99,12 +102,14 @@ async function once({ branchId, rows, busy }: CheckBillSyncInput, api: CheckBill
         useCheckBill.getState().waits(ask);
         continue;
       }
-      const age = Math.max(0, Date.now() - ask.at);
+      const bill = `${key}|${ask.orderNumber}`;
+      const age = Math.max(0, Date.now() - Math.max(ask.at, answeredAt.get(bill) ?? 0));
       try {
         if (age <= CHECK_BILL_ASK_MAX_AGE_MS) await timed(api.set(branchId, ask, age));
       } catch (e) {
         if (missing(e) || !refused(e)) throw e;
       }
+      answeredAt.set(bill, Date.now());
       if (!sameScope()) return false;
       useCheckBill.getState().told(ask);
     }
@@ -127,4 +132,5 @@ export function __resetCheckBillSyncForTests(): void {
   next = null;
   unsupportedAt = null;
   reReadFor = null;
+  answeredAt.clear();
 }

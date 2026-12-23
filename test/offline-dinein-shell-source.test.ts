@@ -33,7 +33,9 @@ test("send: offline branch captures a round via the engine; online performRound 
   assert.match(src, /const updated = await sendRoundOffline\(draft\.local_session_id, \{\s*currentShift:/, "the offline branch captures via sendRoundOffline");
   assert.match(src, /const outcome = await performRound\(/, "the ONLINE performRound path is preserved unchanged");
   // Durable-capture-before-clear: the cart reset is INSIDE the offline branch, after capture.
-  assert.match(src, /sendRoundOffline\(draft\.local_session_id, \{[\s\S]{0,2400}useCart\.getState\(\)\.reset\(\);/, "cart cleared (statement form) only after durable capture");
+  assert.match(src, /sendRoundOffline\(draft\.local_session_id, \{[\s\S]{0,2400}useCart\.getState\(\)\.completeRound\(submitted\);/, "cart cleared (statement form) only after durable capture");
+  const branch = src.slice(src.indexOf("const sendRound = useCallback"), src.indexOf("const updated = await sendRoundOffline("));
+  assert.doesNotMatch(branch, /completeRound|\.reset\(\)/, "and never before it");
 });
 
 test("offlineCapture is exactly backend-unreachable AND ready AND scope present", () => {

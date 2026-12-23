@@ -91,6 +91,11 @@ type CartState = {
    * network success). Cleared by any edit of the lines.
    */
   durable: boolean;
+  /**
+   * 1.0.44 - what was sent under `clientOpId` while no answer has come back. Breadee answers a repeated operation
+   * id with its FIRST result, so a retry has to be that same round: anything added since waits as the next one.
+   */
+  attempt: { opId: string; lines: CartLine[] } | null;
 
   addLine: (input: { menuItemId: string; name: string; basePrice: number; quantity?: number; modifiers?: SelectedModifier[]; note?: string | null; removedIngredients?: string[] }) => string;
   setQuantity: (key: string, quantity: number) => void;
@@ -109,6 +114,12 @@ type CartState = {
   /** Ensure an operation id exists for the current cart; returns it. */
   ensureOpId: () => string;
   setSavedOrder: (order: SubmitOrderResult | null) => void;
+  /** The lines to send now under `opId`: the round that is still unanswered, or everything buffered. */
+  beginRound: (opId: string) => { sending: CartLine[]; first: CartLine[] | null };
+  /** Breadee refused the round outright, so nothing was kept under its id and it may change freely. */
+  roundRefused: () => void;
+  /** `sent` is on the bill. What was added meanwhile stays buffered as a new round; its line count is returned. */
+  completeRound: (sent: CartLine[]) => number;
   /** rc.10 — the current lines were durably captured (offline Send). */
   markDurable: () => void;
   /** rc.10 — release the buffer ONLY if it belongs to `owner` (a settled/closed context's leftovers). */
@@ -189,6 +200,20 @@ function sameConfiguration(a: CartLine, menuItemId: string, basePrice: number, m
   return mine.every((id, i) => id === theirs[i]);
 }
 
+/** What `now` holds beyond `sent`, or null when a sent line was reduced, removed or changed. */
+function addedSince(sent: CartLine[], now: CartLine[]): CartLine[] | null {
+  const same = (a: CartLine, b: CartLine) =>
+    (a.kitchen_note ?? "") === (b.kitchen_note ?? "") && JSON.stringify(a.modifiers) === JSON.stringify(b.modifiers) && sameRemovals(a.removed_ingredients, b.removed_ingredients);
+  for (const s of sent) {
+    const n = now.find((l) => l.key === s.key);
+    if (!n || n.quantity < s.quantity || !same(s, n)) return null;
+  }
+  return now.flatMap((l) => {
+    const more = l.quantity - (sent.find((s) => s.key === l.key)?.quantity ?? 0);
+    return more > 0 ? [{ ...l, quantity: more }] : [];
+  });
+}
+
 export const useCart = create<CartState>((set, get) => ({
   lines: [],
   selectedKey: null,
@@ -197,6 +222,7 @@ export const useCart = create<CartState>((set, get) => ({
   lastRemoved: null,
   owner: null,
   durable: false,
+  attempt: null,
 
   claim: (owner) => {
     const state = get();
@@ -209,7 +235,7 @@ export const useCart = create<CartState>((set, get) => ({
     // no unsaved work: reclaiming it loses nothing (the order is in the shift / offline queue), so the
     // lock ends here instead of showing "The cart is in use" over an apparently empty panel.
     if (state.savedOrder || state.durable) {
-      set({ lines: [], selectedKey: null, clientOpId: null, savedOrder: null, lastRemoved: null, durable: false, owner });
+      set({ lines: [], selectedKey: null, clientOpId: null, savedOrder: null, lastRemoved: null, durable: false, attempt: null, owner });
       return true;
     }
     return false;
@@ -315,7 +341,7 @@ export const useCart = create<CartState>((set, get) => ({
   releaseIfOwner: (owner) => {
     const s = get();
     if (s.lines.length === 0 || !sameOwner(s.owner, owner)) return false;
-    set({ lines: [], selectedKey: null, clientOpId: null, savedOrder: null, lastRemoved: null, owner: null, durable: false });
+    set({ lines: [], selectedKey: null, clientOpId: null, savedOrder: null, lastRemoved: null, owner: null, durable: false, attempt: null });
     return true;
   },
 
@@ -326,8 +352,27 @@ export const useCart = create<CartState>((set, get) => ({
     return true;
   },
 
+  beginRound: (opId) => {
+    const { attempt, lines } = get();
+    if (attempt?.opId !== opId) {
+      set({ attempt: { opId, lines } });
+      return { sending: lines, first: null };
+    }
+    return { sending: addedSince(attempt.lines, lines) ? attempt.lines : lines, first: attempt.lines };
+  },
+
+  roundRefused: () => set({ attempt: null }),
+
+  completeRound: (sent) => {
+    const s = get();
+    const rest = addedSince(sent, s.lines) ?? [];
+    if (rest.length === 0) s.reset();
+    else set({ lines: rest, selectedKey: rest[0].key, clientOpId: newClientOpId(), savedOrder: null, lastRemoved: null, durable: false, attempt: null });
+    return rest.length;
+  },
+
   reset: () =>
-    set({ lines: [], selectedKey: null, clientOpId: null, savedOrder: null, lastRemoved: null, owner: null, durable: false }),
+    set({ lines: [], selectedKey: null, clientOpId: null, savedOrder: null, lastRemoved: null, owner: null, durable: false, attempt: null }),
 
   snapshot: () => {
     const s = get();
@@ -350,6 +395,7 @@ export const useCart = create<CartState>((set, get) => ({
       // Cleared rather than carried: see `CartSnapshot`.
       lastRemoved: null,
       durable: false,
+      attempt: null,
     }),
 }));
 

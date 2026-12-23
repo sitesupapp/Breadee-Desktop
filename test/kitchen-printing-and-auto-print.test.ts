@@ -559,7 +559,10 @@ test("a dine-in ticket is built from the SUBMITTED round, not from the bill", ()
   const offline = send.slice(0, boundary); // the offline-capture branch
   const online = send.slice(boundary); // the online submit branch
   for (const [label, part] of [["offline", offline], ["online", online]] as const) {
-    assert.match(part, /const submitted = useCart\.getState\(\)\.lines/, `${label}: round snapshotted from the cart`);
+    // 1.0.44 - the cart hands out the round to send (`beginRound`): everything buffered, or the round still unanswered.
+    assert.match(part, label === "offline"
+      ? /const submitted = unanswered \? useCart\.getState\(\)\.beginRound\(unanswered\.opId\)\.sending : useCart\.getState\(\)\.lines;/
+      : /const \{ sending, first \} = useCart\.getState\(\)\.beginRound\(opId\);[\s\S]*lines: sending,[\s\S]*const submitted = outcome\.result\.idempotent && first \? first : sending;/, `${label}: round snapshotted from the cart`);
     const call = part.slice(part.indexOf("onKitchenBatch"));
     assert.match(call, /lines: submitted\.map/, `${label}: ticket lines from the submitted round`);
     assert.equal(call.includes("getState().bill"), false, `${label}: the ticket must not be built from the bill`);

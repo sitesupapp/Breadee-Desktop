@@ -25,7 +25,7 @@ import { getOperationalTableBill } from "@/lib/offline/operationalProjection";
 import { extractDrawerMovements, offlineLegCashUsd } from "@/lib/offline/drawerProjection";
 import { buildOfflineDrawerView } from "@/lib/pos/offlineDrawer";
 import { foldBill } from "@/lib/pos/tableBill";
-import { pendingDemandFor, planSentLineChange } from "@/lib/pos/pendingDemand";
+import { pendingDemandFor, planSentLineChange, roundWasRefused, UNSENT_ROUND_REASON } from "@/lib/pos/pendingDemand";
 import { splitAttemptOpId, clearSplitAttempt, forgetSplitAttemptMemory } from "@/lib/pos/splitAttempt";
 import { canCheckBill, reconcileCheckBill, useCheckBill, withCheckBill } from "@/state/checkBill";
 import { __resetCheckBillSyncForTests, checkBillServer, syncCheckBills, type CheckBillServer } from "@/lib/pos/checkBillSync";
@@ -178,6 +178,72 @@ test("BUG-01: no online path sends an increase through the line edit", () => {
 });
 
 // ==================================================================== BUG-02
+
+test("BUG-01: a round nobody answered is retried as that same round; an extra added since waits as the next one", () => {
+  const c = () => useCart.getState();
+  c().claim({ kind: "table", tableId: "T1" });
+  c().addLine(pendingDemandFor(line(), 2)!);
+  const id = c().ensureOpId();
+  assert.equal(c().beginRound(id).first, null, "the first try");
+  // The answer is lost. The cashier adds one more and another item, then presses Submit again.
+  c().addLine(pendingDemandFor(line(), 1)!);
+  c().addLine(pendingDemandFor(line({ menu_item_id: "22222222-2222-4222-8222-222222222222", name: "Fries" }), 1)!);
+  assert.equal(c().ensureOpId(), id);
+  const again = c().beginRound(id);
+  assert.deepEqual(again.sending.map((l) => [l.name, l.quantity]), [["Burger", 2]], "Breadee would answer with the first round, so only that is sent");
+  assert.equal(c().completeRound(again.sending), 2);
+  assert.deepEqual(c().lines.map((l) => [l.name, l.quantity]), [["Burger", 1], ["Fries", 1]], "nothing is lost and nothing is sent twice");
+  assert.notEqual(c().clientOpId, id, "the next round is a new operation");
+  assert.deepEqual([c().owner, c().attempt], [{ kind: "table", tableId: "T1" }, null]);
+  // An ordinary round leaves an empty buffer, as before.
+  assert.equal(c().completeRound(c().beginRound(c().ensureOpId()).sending), 0);
+  assert.deepEqual([c().lines, c().owner, c().clientOpId, c().attempt], [[], null, null, null]);
+});
+
+test("BUG-01: only an outright refusal frees the round to change; a lost answer never does", () => {
+  const err = (status: number | null) => new PosRpcError("pos_submit_order", "x", { status });
+  for (const s of [400, 404, 409, 422]) assert.equal(roundWasRefused(err(s)), true, String(s));
+  for (const s of [null, 0, 401, 403, 408, 429, 500, 503]) assert.equal(roundWasRefused(err(s)), false, String(s));
+  assert.equal(roundWasRefused(new TypeError("Failed to fetch")), false);
+  const c = () => useCart.getState();
+  c().claim({ kind: "table", tableId: "T1" });
+  c().addLine(pendingDemandFor(line(), 2)!);
+  const id = c().ensureOpId();
+  c().beginRound(id);
+  c().roundRefused();
+  c().addLine(pendingDemandFor(line(), 1)!);
+  assert.equal(c().beginRound(id).sending[0].quantity, 3);
+});
+
+test("BUG-01 offline: a round whose online answer was lost is captured under the same operation id, so syncing cannot add it twice", async () => {
+  const c = () => useCart.getState();
+  c().claim({ kind: "table", tableId: "T1" });
+  c().addLine(pendingDemandFor(line(), 2)!);
+  const id = c().ensureOpId();
+  c().beginRound(id);
+  const draft = await openTableOffline({ scope: DSCOPE, tableId: "T1", tableName: "Table 1", seats: 4, currency: "LBP", canonicalOrderId: "ORD-C" });
+  await stageUnsentDraftLines(draft.local_session_id, c().lines.map(draftLineFromCart));
+  await sendRoundOffline(draft.local_session_id, { unansweredOpId: id });
+  const rounds = async () => (await listOperations()).filter((o) => o.operation_type === "dinein_send_round");
+  assert.deepEqual((await rounds()).map((o) => [o.client_op_id, (o.payload as { submit?: { client_op_id?: string } }).submit?.client_op_id ?? id]), [[id, id]]);
+  // The next offline round is its own operation.
+  c().completeRound(c().lines);
+  c().claim({ kind: "table", tableId: "T1" });
+  c().addLine(pendingDemandFor(line(), 1)!);
+  await stageUnsentDraftLines(draft.local_session_id, c().lines.map(draftLineFromCart));
+  await sendRoundOffline(draft.local_session_id, {});
+  assert.equal(new Set((await rounds()).map((o) => o.client_op_id)).size, 2);
+});
+
+test("BUG-01: an extra that still waits is never left out of a payment - Pay, On Account, Split and Check Bill all wait", () => {
+  assert.equal(UNSENT_ROUND_REASON, "Submit or discard the unsent round first.");
+  const ws = read("src/screens/pos/DineInWorkspace.tsx");
+  const part = (a: string, b: string) => ws.slice(ws.indexOf(a), ws.indexOf(b, ws.indexOf(a)));
+  for (const p of [part("const payGate: Gate", "const select ="), part("const splitGate =", "const projectionSplit"), part("const checkBillGate", "const toggleCheckBill")])
+    assert.match(p, /hasUnsentRound[^\n]*UNSENT_ROUND_REASON/);
+  assert.match(part("const confirmTableOnAccount", "tableOnAccountOffline({"), /!payGate\.allowed\) return/);
+  assert.match(part("const sendRound = useCallback(", "const queueExtra"), /unansweredOpId: unanswered\?\.opId/);
+});
 
 const attempt = (over: Record<string, unknown> = {}) => ({
   orderId: "ORD-C", expectedVersion: 5, method: "cash", currency: "LBP",
@@ -456,6 +522,23 @@ test("FEATURE-01 shared: a refused wish is dropped, not repeated; a change of br
   assert.equal(await syncCheckBills(input, slow), false);
 });
 
+test("FEATURE-01 shared: an undo made while the request is still travelling is never told as older than it", async () => {
+  cb().use(SC);
+  const ages: Array<[boolean, number]> = [];
+  const api: CheckBillServer = {
+    set: async (_b, a, age) => {
+      ages.push([a.on, age]);
+      if (a.on) { cb().mark(row(), false); cb().clear("T1"); await new Promise((r) => setTimeout(r, 60)); }
+    },
+    state: async () => [],
+  };
+  cb().mark(row(), false);
+  await syncCheckBills(() => ({ branchId: "b1", rows: [row()], busy: new Set() }), api);
+  await syncCheckBills(() => ({ branchId: "b1", rows: [row()], busy: new Set() }), api);
+  assert.deepEqual(ages.map(([on]) => on), [true, false]);
+  assert.ok(ages[1][1] < 30, `told as ${ages[1][1]} ms old, after the first call took 60 ms`);
+});
+
 test("FEATURE-01 shared: the only two calls it can make, with the bill it is about", async () => {
   const calls: [string, Record<string, unknown>][] = [];
   const api = checkBillServer({ rpc: async (name: string, args: Record<string, unknown>) => { calls.push([name, args]); return { data: name.endsWith("state") ? { marks: [] } : { ok: true }, error: null }; } });
@@ -584,7 +667,7 @@ test("FEATURE-02: the slip follows a successful submission only, after the kitch
   const send = ws.slice(ws.indexOf("const sendRound = useCallback("), ws.indexOf("const queueExtra = useCallback("));
   assert.equal((send.match(/input\.onRoundSlip\(/g) ?? []).length, 2);
   assert.equal((ws.match(/input\.onRoundSlip\(/g) ?? []).length, 2, "nowhere else");
-  const [offline, online] = send.split("if (!outcome.ok) throw outcome.error;");
+  const [offline, online] = send.split("if (!outcome.ok) {");
   assert.ok(offline.indexOf("await sendRoundOffline(") < offline.indexOf("input.onRoundSlip("));
   assert.ok(online.indexOf("input.onKitchenBatch(") < online.indexOf("input.onRoundSlip("));
   for (const f of ["src/lib/offline/orchestrator.ts", "src/lib/offline/syncWorker.ts", "src/lib/offline/handlers.ts"]) assert.doesNotMatch(read(f), /roundSlip/i, f);
