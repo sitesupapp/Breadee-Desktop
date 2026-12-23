@@ -42,14 +42,14 @@ export function FloorTableNode({
   const radius = Math.min(element.w, element.h) * shapeRadiusFraction(element.shape);
 
   const checking = model.table?.checkBill === true;
-  const surface = checking ? "border-orange-500 bg-orange-100 text-orange-950" :
+  const surface = checking ? "border-floor-requested-border bg-floor-requested text-floor-requested-ink" :
     model.missing
       ? "border-line bg-slate-100 text-sub"
       : state === "active_bill" || state === "occupied" || state === "mixed_currency"
-        ? "border-red-500 bg-red-100 text-red-950"
+        ? "border-floor-occupied-border bg-floor-occupied text-floor-occupied-ink"
         : state === "reserved"
           ? "border-amber-300 bg-amber-50 text-ink"
-          : state === "available" ? "border-green-500 bg-green-100 text-green-950" : "border-line bg-white text-ink";
+          : state === "available" ? "border-floor-free-border bg-floor-free text-floor-free-ink" : "border-line bg-white text-ink";
 
   const showSecondary = density !== "far";
   const nameSize = density === "close" ? "text-base" : density === "far" ? "text-[13px]" : "text-sm";
