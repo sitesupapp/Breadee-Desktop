@@ -21,6 +21,7 @@ export type TableStatus = "available" | "occupied" | "reserved" | "inactive";
  * re-create the old "Table Table 5" defect.
  */
 export type TableSummary = {
+  checkBill?: boolean;
   id: string;
   name: string;
   seats: number | null;
