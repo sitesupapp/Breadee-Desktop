@@ -57,7 +57,7 @@ function memoryStorage(seed: Record<string, string> = {}) {
 
 // --- one, one schema ---------------------------------------------------------
 
-test("the block catalog matches the web app's keys and kinds exactly", () => {
+test("preserve shared receipt blocks and add the Desktop USD customer option", () => {
   // Transcribed from `src/lib/receipt.ts` BLOCK_CATALOG in the Breadee web
   // repo. These strings ARE the wire format of the shared JSONB, so a typo
   // here is a block that silently stops being honoured on one side.
@@ -82,6 +82,7 @@ test("the block catalog matches the web app's keys and kinds exactly", () => {
     ["subtotal", ["customer"]],
     ["discount", ["customer"]],
     ["total", ["customer"]],
+    ["total_usd", ["customer"]],
     ["paid", ["customer"]],
     ["balance", ["customer"]],
     ["payment_method", ["customer"]],
@@ -173,11 +174,11 @@ test("a missing, corrupt or hostile stored config falls back to the defaults", (
   assert.equal(resolveSize("Compact"), "compact");
 });
 
-test("the web's defaults are reproduced: kitchen footer off, everything else on", () => {
+test("preserve legacy defaults and keep the customer USD equivalent off", () => {
   const kitchen = defaultTemplate("kitchen");
   assert.equal(kitchen.blocks.find((b) => b.key === "footer")?.show, false);
   assert.ok(kitchen.blocks.filter((b) => b.key !== "footer").every((b) => b.show));
-  assert.ok(defaultTemplate("customer").blocks.every((b) => b.show));
+  assert.ok(defaultTemplate("customer").blocks.every(b => b.show === (b.key !== "total_usd")));
 });
 
 test("toggling a block changes only that block", () => {
