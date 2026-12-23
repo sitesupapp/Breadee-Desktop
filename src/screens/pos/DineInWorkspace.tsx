@@ -470,10 +470,28 @@ export function useDineInWorkspace(input: {
       live = false;
     };
   }, [offlineProjOn, input.offlineScope, tables.map.tables, tables.lastLoadedAt, projRev]);
-  const displayMap = useMemo(
+  const baseMap = useMemo(
     () => (opTotals.size > 0 ? { ...tables.map, tables: overlayTableTotals(tables.map.tables, opTotals) } : tables.map),
     [opTotals, tables.map],
   );
+
+  // Presentation only, scoped to this terminal, tenant, OU and occupancy.
+  const [requests, setRequests] = useState<Set<string>>(() => new Set());
+  const requestKey = useCallback((t: TableSummary) =>
+    JSON.stringify([ctx.tenantId, ctx.branchId, t.id, t.opened_at, t.order_number]),
+    [ctx.tenantId, ctx.branchId]);
+  const pendingTable = cart.owner?.kind === "table" && input.cartLines.length ? cart.owner.tableId : null;
+  useEffect(() => {
+    if (!requests.size) return;
+    const live = new Set(baseMap.tables.filter(t => t.occupied && t.id !== pendingTable).map(requestKey));
+    if ([...requests].some(key => !live.has(key))) {
+      setRequests(prev => new Set([...prev].filter(key => live.has(key))));
+    }
+  }, [baseMap, pendingTable, requests, requestKey]);
+  const displayMap = useMemo(() => !requests.size ? baseMap : {
+    ...baseMap, tables: baseMap.tables.map(t =>
+      t.occupied && t.id !== pendingTable && requests.has(requestKey(t)) ? { ...t, checkBill: true } : t),
+  }, [baseMap, pendingTable, requests, requestKey]);
 
   // rc.13 — after every reconnect drain, re-read the canonical floor: the work that just replayed is now
   // the server's truth (never a stale pre-sync map on screen).
@@ -2697,6 +2715,7 @@ export function useDineInWorkspace(input: {
         openGate={openGate}
         addItemsGate={addItemsGate}
         shiftOpen={hasOpenShift}
+        onCheckBill={() => { if (selected?.occupied) setRequests(prev => new Set(prev).add(requestKey(selected))); }}
         onAddItems={() => void enterAddItems()}
         onOpenTable={requestOpenSelected}
         onOpenShift={input.onOpenShift}
@@ -2722,7 +2741,7 @@ export function useDineInWorkspace(input: {
       />
     ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selected, tables.bill, tables.billLoading, tables.billError, offlineCapture, selectedProj, offlineProjFailed, openGate, addItemsGate, hasOpenShift, enterAddItems, opGates, requestOp, payGate, requestPay, splitGate, openSplit, requestOpenSelected, printBill, printingBill, refusedOrders, opTotals, syncingSettle, structuralHold],
+    [selected, requestKey, tables.bill, tables.billLoading, tables.billError, offlineCapture, selectedProj, offlineProjFailed, openGate, addItemsGate, hasOpenShift, enterAddItems, opGates, requestOp, payGate, requestPay, splitGate, openSplit, requestOpenSelected, printBill, printingBill, refusedOrders, opTotals, syncingSettle, structuralHold],
   );
 
   const roundPanel = useCallback(
