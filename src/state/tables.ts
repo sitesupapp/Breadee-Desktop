@@ -82,6 +82,11 @@ type TableState = {
   reset: () => void;
 };
 
+/** Order of the server floor reads: which one started last, and which one is on screen. A counter, not the clock:
+ *  Windows may set the clock back, and the floor must not freeze when it does. */
+let mapReads = 0;
+let mapReadShown = 0;
+
 const sameContext = (a: Context, b: Context) => a.tenantId === b.tenantId && a.branchId === b.branchId;
 
 export const useTables = create<TableState>((set, get) => ({
@@ -144,11 +149,13 @@ export const useTables = create<TableState>((set, get) => ({
       // 1.0.38 (C8) — freshness = when the read STARTED (as rc.9 does for bills): a map read that began
       // before a settle synced and finished after it must never count as "after the settle".
       const startedAt = Date.now();
+      const read = ++mapReads;
       const map = await loadTableMap(ctx.branchId);
       // 1.0.44 - Check Bill re-reads the floor by itself, so two reads can overlap: the one that STARTED last wins.
       const shown = get();
-      if (!shown.offline && shown.lastLoadedAt !== null && shown.lastLoadedAt > startedAt && sameContext(shown.context, ctx)) {
+      if (read < mapReadShown && !shown.offline && sameContext(shown.context, ctx)) {
         set({ loading: false, refreshing: false });
+        if (shown.selectedTableId !== null) await get().loadBill(ctx);
         return;
       }
       // Cache only a successful load, so a later offline session has a valid map.
@@ -156,6 +163,7 @@ export const useTables = create<TableState>((set, get) => ({
       // A selection that vanished from the refreshed map is dropped safely.
       const selected = get().selectedTableId;
       const stillThere = selected !== null && map.tables.some((t) => t.id === selected);
+      mapReadShown = read;
       set({
         map,
         context: ctx,
