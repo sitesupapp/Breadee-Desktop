@@ -51,7 +51,13 @@ export function TableCard({
   onSelect: () => void;
 }) {
   const state = tableCardState(table);
-  const style = STATE_STYLE[state];
+  const style = table.checkBill
+    ? { ...STATE_STYLE[state], label: "Check Bill", ring: "border-orange-500 bg-orange-50", badge: "bg-orange-100 text-orange-900" }
+    : state === "available"
+      ? { ...STATE_STYLE[state], ring: "border-green-500 bg-green-50", badge: "bg-green-100 text-green-900" }
+      : state === "occupied" || state === "active_bill"
+        ? { ...STATE_STYLE[state], ring: "border-red-500 bg-red-50", badge: "bg-red-100 text-red-900" }
+        : STATE_STYLE[state];
   const elapsed = formatElapsed(elapsedMinutes(table.opened_at, now));
   // 1.0.40 (BUG 01) — a part-paid bill shows what is still DUE, never the gross total.
   const shown = tableCardAmount(table);
