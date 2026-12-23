@@ -104,6 +104,7 @@ const read = async () => {
 const VOLATILE = /timings|window|last-crash|whats|time-guard/i;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 function compare(label, was, now) {
+  say(/sign in/i.test(now.text), `${label}: ${now.app} really runs, its sign-in screen is up`);
   say(was.v === now.v, `${label}: local database version ${now.v}, unchanged`);
   for (const s of Object.keys(was.stores)) {
     if (s === "audit" || s === "syncHistory") { say(now.stores[s].length >= was.stores[s].length, `${label}: ${s} kept`); continue; }
@@ -125,11 +126,11 @@ if (NEW === "probe") { const p = await open(); console.log("PROBE", await p.run(
 console.log("1.0.44 installer", sha(NEW), ps(`(Get-AuthenticodeSignature '${NEW}').Status`));
 let a = await open(); await a.run(seed); await a.shot("1-old"); await a.close();
 a = await open(); const base = await a.run(read); await a.close();
-say(base.app === "1.0.43" && base.stores.operations.length === 3, `1.0.43 runs with ${base.stores.operations.length} unsynchronized operations saved (${files()})`);
+say(base.app === "1.0.43" && base.stores.operations.length === 3 && /sign in/i.test(base.text), `1.0.43 runs with ${base.stores.operations.length} unsynchronized operations saved (${files()})`);
 
 await install(NEW, "upgrade", "1.0.44");
 a = await open(); const up = await a.run(read); await a.shot("2-new");
-say(up.app === "1.0.44" && up.text.length > 10, `1.0.44 starts and shows its screen: ${JSON.stringify(up.text.slice(0, 90))}`);
+say(up.app === "1.0.44" && /sign in/i.test(up.text), `1.0.44 starts and shows its screen: ${JSON.stringify(up.text.slice(0, 90))}`);
 compare("upgrade", base, up);
 // What only 1.0.44 writes, so the rollback meets it.
 await a.run(() => { localStorage.setItem("breadee.pos.check_bill.v1:rehearsal", JSON.stringify({ t1: { orders: ["A1"], at: 1 } })); localStorage.setItem("breadee.pos.round_slip.v1", JSON.stringify({ r1: 1 })); return true; });
@@ -138,7 +139,7 @@ a = await open(); const up2 = await a.run(read); await a.close();
 
 await install(OLD, "rollback", "1.0.43");
 a = await open(); const back = await a.run(read); await a.shot("3-rollback");
-say(back.app === "1.0.43" && back.text.length > 10, "1.0.43 starts again after the rollback");
+say(back.app === "1.0.43" && /sign in/i.test(back.text), "1.0.43 starts again after the rollback");
 compare("rollback", up2, back);
 say(same(base.stores.operations, back.stores.operations), "rollback: the unsynchronized operations are the ones from the start");
 await a.close();

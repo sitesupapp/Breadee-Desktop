@@ -37,7 +37,7 @@ jobs:
       - name: Build an unsigned 1.0.44 installer with no real backend
         run: npm run tauri:build
         env:
-          VITE_SUPABASE_URL: https://example.invalid
+          VITE_SUPABASE_URL: https://cltlqfqormkhppmbvyrv.supabase.co # the address the app insists on; the key is unusable and the route is cut above
           VITE_SUPABASE_ANON_KEY: ci-placeholder
           VITE_APP_ENV: production
           VITE_SERVER_1038_CONTRACTS: "1"
