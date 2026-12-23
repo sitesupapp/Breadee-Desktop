@@ -17,7 +17,7 @@
 // modal, so a spooler problem cannot roll back, retry or duplicate a sale.
 
 import { useCallback, useEffect, useState } from "react";
-import type { ReceiptData } from "@/lib/receipt";
+import { receiptUsdTotal, type ReceiptData } from "@/lib/receipt";
 import { formatMoney } from "@/lib/currency";
 import { Badge, Button, GatedButton } from "@/components/ui";
 import { Modal } from "@/components/overlays";
@@ -65,6 +65,7 @@ import {
  * somebody had switched off.
  */
 export function ReceiptPaper({ data, render }: { data: ReceiptData; render?: ReceiptRenderOptions }) {
+  const equivalent = receiptUsdTotal(data, render?.sections);
   const show = (key: string) => !render?.sections || render.sections.includes(key);
   // Name the settled method only when one is actually recorded. A missing or
   // legacy method must NEVER be presented as "cash": that was the reprint
@@ -174,6 +175,10 @@ export function ReceiptPaper({ data, render }: { data: ReceiptData; render?: Rec
           <span>Total</span>
           <span>{formatMoney(data.total, data.currency)}</span>
         </div>
+      )}
+
+      {equivalent != null && (
+        <div className="flex justify-between"><span>Total in USD</span><span>{formatMoney(equivalent, "USD")}</span></div>
       )}
 
       {/* Customer Receivables / On Account. Rendered only when the server booked a
