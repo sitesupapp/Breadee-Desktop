@@ -1,3 +1,4 @@
+import { receiptUsdTotal } from "@/lib/receipt";
 // The one place the frontend talks to native code.
 //
 // Every `invoke` in the application goes through this module. That is not tidiness
@@ -346,6 +347,7 @@ export type ReceiptDoc = {
    */
   deliveryFee: number | null;
   total: number;
+  totalUsd?: number;
   /**
    * Customer Receivables / On Account. The server's payment status and the exact
    * operational paid/owed amounts, so the PAPER shows "Paid now" / "Balance due"
@@ -434,10 +436,13 @@ export function toReceiptDoc(receipt: {
   phone?: string | null;
   welcome?: string | null;
   footer?: string | null;
+  exchangeRate?: number | null;
   sections?: string[] | null;
   qr?: QrMatrix | null;
 }): ReceiptDoc {
+  const usd = receiptUsdTotal(receipt, receipt.sections);
   return {
+    ...(usd == null ? {} : { totalUsd: usd }),
     businessName: receipt.businessName,
     branchName: receipt.branchName,
     staffName: receipt.staffName ?? null,
