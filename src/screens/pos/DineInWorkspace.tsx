@@ -248,6 +248,7 @@ export function useDineInWorkspace(input: {
     orderId: string;
     orderNumber: string;
     batchNo?: number | null;
+    replayed?: boolean;
     tableName?: string | null;
     customerName?: string | null;
     orderNote?: string | null;
@@ -1244,7 +1245,7 @@ export function useDineInWorkspace(input: {
           await input.onKitchenBatch({
             source: "dine_in",
             orderId: updated.canonical_order_id ?? draft.local_session_id,
-            orderNumber: round ? `Round ${round.seq}` : "OFFLINE",
+            orderNumber: selected.order_number ?? updated.canonical_order_id ?? draft.local_session_id,
             batchNo: round?.seq ?? null,
             tableName: selected.name,
             lines: submitted.map((l) => ({
@@ -1312,6 +1313,7 @@ export function useDineInWorkspace(input: {
         orderId: outcome.result.order_id,
         orderNumber: outcome.result.order_number,
         batchNo: outcome.result.batch_no ?? null,
+        replayed: outcome.result.idempotent,
         tableName: selected.name,
         lines: submitted.map((l) => ({
           name: l.name,
