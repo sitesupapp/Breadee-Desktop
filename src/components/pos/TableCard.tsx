@@ -30,7 +30,7 @@ const STATE_STYLE: Record<TableCardState, { label: string; icon: GlyphName; ring
   available: { label: "Free", icon: "seats", ring: "border-line bg-white", badge: "bg-slate-100 text-slate-700" },
   occupied: { label: "Occupied", icon: "user", ring: "border-amber-300 bg-amber-50/60", badge: "bg-amber-100 text-amber-800" },
   active_bill: { label: "Open bill", icon: "pay", ring: "border-brand bg-brand-soft/40", badge: "bg-brand-soft text-brand-dark" },
-  mixed_currency: { label: "Mixed currency", icon: "info", ring: "border-red-300 bg-red-50/70", badge: "bg-red-100 text-red-800" },
+  mixed_currency: { label: "Mixed currency", icon: "info", ring: "border-red-300 bg-floor-occupied/70", badge: "bg-floor-occupied text-floor-occupied-ink" },
   reserved: { label: "Reserved", icon: "clock", ring: "border-sky-200 bg-sky-50/40", badge: "bg-sky-100 text-sky-800" },
   unknown: { label: "Unknown", icon: "info", ring: "border-line bg-white", badge: "bg-slate-100 text-slate-600" },
 };
@@ -52,11 +52,11 @@ export function TableCard({
 }) {
   const state = tableCardState(table);
   const style = table.checkBill
-    ? { ...STATE_STYLE[state], label: "Check Bill", ring: "border-orange-500 bg-orange-50", badge: "bg-orange-100 text-orange-900" }
+    ? { ...STATE_STYLE[state], label: "Check Bill", ring: "border-floor-requested-border bg-floor-requested", badge: "bg-floor-requested text-floor-requested-ink" }
     : state === "available"
-      ? { ...STATE_STYLE[state], ring: "border-green-500 bg-green-50", badge: "bg-green-100 text-green-900" }
+      ? { ...STATE_STYLE[state], ring: "border-floor-free-border bg-floor-free", badge: "bg-floor-free text-floor-free-ink" }
       : state === "occupied" || state === "active_bill"
-        ? { ...STATE_STYLE[state], ring: "border-red-500 bg-red-50", badge: "bg-red-100 text-red-900" }
+        ? { ...STATE_STYLE[state], ring: "border-floor-occupied-border bg-floor-occupied", badge: "bg-floor-occupied text-floor-occupied-ink" }
         : STATE_STYLE[state];
   const elapsed = formatElapsed(elapsedMinutes(table.opened_at, now));
   // 1.0.40 (BUG 01) — a part-paid bill shows what is still DUE, never the gross total.
