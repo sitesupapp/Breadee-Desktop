@@ -24,6 +24,7 @@ import {
   listPrinters,
   printKitchenTicket,
   printReceipt,
+  printReport,
   type InstalledPrinter,
 } from "@/lib/nativePrinting";
 import type { ReceiptData } from "@/lib/receipt";
@@ -43,6 +44,7 @@ import {
   kitchenBlockMessage,
   ORDER_SUCCEEDED_TICKET_DID_NOT,
   type KitchenTicket,
+  type KitchenSourceLine,
 } from "@/lib/pos/kitchenPrinter";
 import { resolvePrintRoute, type ResolvedRoute } from "@/lib/pos/printRouteResolver";
 import { cachePrintRoute, readCachedPrintRoute, cacheItemRoutes, readCachedItemRoutes, cacheServerPrinters, readCachedServerPrinters } from "@/lib/offline/db";
@@ -582,5 +584,44 @@ export async function autoPrintReductionReceipt(input: {
     return { kind: "failed", message: e instanceof Error ? e.message : "The reduction receipt could not be printed." };
   } finally {
     autoPrintLatch.release(key);
+  }
+}
+
+
+/** A successful Dine-In batch has a separate, non-fiscal slip on the receipt route. */
+export async function printRoundSlip(input: {
+  branchId: string | null; tenantId: string; access: PosAccessContext;
+  orderId: string; orderNumber: string; tableName?: string | null;
+  batchNo: number; lines: KitchenSourceLine[];
+}): Promise<boolean> {
+  try {
+    if (!input.lines.length || !input.tenantId || !input.branchId || !isNativeAvailable() ||
+        !canPrintReceipts(input.access).allowed) return false;
+    const key = JSON.stringify(["round", input.tenantId, input.branchId, input.orderId, input.batchNo]);
+    const route = await resolveFor({
+      branchId: input.branchId, purpose: "receipt", orderSource: "dine_in", installed: await listPrinters(),
+    });
+    if (route.kind !== "single" || printerIsSilenced(route)) return false;
+    if (!autoPrintLatch.claim(key)) return true;
+    const result = await printReport({
+      printerName: route.target.windowsName,
+      paperWidth: route.target.paperWidth,
+      copies: route.target.copies,
+      report: {
+        title: "ROUND " + input.batchNo,
+        lines: [
+          { label: "Table", value: input.tableName || "-" },
+          { label: "Order", value: input.orderNumber || input.orderId },
+          ...input.lines.flatMap(line => [
+            { label: line.qty + " x " + line.name },
+            ...(line.modifiers ?? []).map(m => ({ label: "  + " + (m.quantity ?? 1) + " x " + m.name })),
+            ...(line.note ? [{ label: "  " + line.note }] : []),
+          ]),
+        ],
+      },
+    });
+    return result.ok;
+  } catch {
+    return false;
   }
 }
