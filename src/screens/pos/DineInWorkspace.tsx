@@ -120,7 +120,6 @@ import {
   type DineinScope,
   openTableOffline,
   stageUnsentDraftLines,
-  additionalRoundLineFor,
   sendRoundOffline,
   draftLineFromCart,
   getDineDraftForTable,
@@ -1322,60 +1321,39 @@ export function useDineInWorkspace(input: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, submitGate.allowed, roundCtx, ctx, input.menu, toast, offlineCapture, input.offlineScope, input.currency, input.onKitchenBatch, tables.map, bumpProj, serverPathLost, offlineSessionForSelected]);
 
-  /**
-   * 1.0.38 (native Bug 5) — OFFLINE quantity INCREASE of a sent line = a NEW round with the extra quantity
-   * (lib/offline/dineinOffline additionalRoundLineFor): the sent round stays immutable, the extra is new
-   * kitchen + inventory demand captured exactly once (the round's own client_op_id), and no bill version is
-   * needed — so it works on any table Add Items works on (incl. after an unsynced Move / Merge). Same gate
-   * as Add Items; one click = one round (in-flight latch shared with Send), never a toast storm.
-   */
-  const sendExtraQuantityOffline = useCallback(
+  // A sent line is immutable on increase. Only Submit Round may commit the delta.
+  const queueExtraQuantity = useCallback(
     async (line: BillLine, extra: number) => {
-      if (!input.offlineScope || !selected || roundInFlight.current) return;
-      if (!addItemsGate.allowed) {
-        toast.push({ tone: "warning", message: addItemsGate.reason ?? "Items can't be added to this bill right now." });
+      if (!selected || roundInFlight.current || !Number.isInteger(extra) || extra <= 0) return;
+      if (!addItemsGate.allowed || !line.menu_item_id) {
+        toast.push({ tone: "warning", message: addItemsGate.reason ?? "Add this item from the menu." });
         return;
       }
       roundInFlight.current = true;
       setEditingLineId(line.id);
       try {
-        const draft = await offlineSessionForSelected();
-        if (!draft) return;
-        const sentLocal = draft.lines.find((l) => l.line_id === line.id && l.sent_round !== null) ?? null;
-        const extraLine = additionalRoundLineFor(line, extra, sentLocal);
-        if (!extraLine) {
-          toast.push({ tone: "warning", message: "This item was sent before this device went offline. Add it again from the menu, or reconnect to change it." });
-          return;
-        }
-        await stageUnsentDraftLines(draft.local_session_id, [extraLine]);
-        const liveShift = useShift.getState().shift;
-        const updated = await sendRoundOffline(draft.local_session_id, {
-          currentShift: liveShift && input.shiftId === liveShift.id ? { id: liveShift.id, openedAt: liveShift.opened_at ?? null } : null,
+        const draft = offlineCapture && input.offlineScope
+          ? await getDineDraftForTable(input.offlineScope, selected.id) : null;
+        const original = draft?.lines.find(l => l.line_id === line.id && l.sent_round !== null);
+        const removed = (original?.customization_json as { removed_menu_ingredients?: unknown } | undefined)?.removed_menu_ingredients;
+        if (useTables.getState().selectedTableId !== selected.id || useShift.getState().shift?.id !== input.shiftId) return;
+        const buffer = useCart.getState();
+        if (!buffer.claim({ kind: "table", tableId: selected.id })) return;
+        buffer.addLine({
+          menuItemId: line.menu_item_id, name: line.name, basePrice: line.base_price,
+          quantity: extra, modifiers: line.modifiers, note: line.kitchen_note,
+          removedIngredients: Array.isArray(removed) ? removed.filter((v): v is string => typeof v === "string") : [],
         });
-        const round = updated.rounds[updated.rounds.length - 1];
-        try {
-          await input.onKitchenBatch({
-            source: "dine_in",
-            orderId: updated.canonical_order_id ?? draft.local_session_id,
-            orderNumber: round ? `Round ${round.seq}` : "OFFLINE",
-            batchNo: round?.seq ?? null,
-            tableName: selected.name,
-            lines: [{ name: line.name, qty: extra, modifiers: line.modifiers.map((m) => ({ name: m.name, quantity: m.quantity })), note: line.kitchen_note, menuItemId: line.menu_item_id }],
-          });
-          if (round) await setRoundPrintState(updated.local_session_id, round.round_local_id, "printed");
-        } catch {
-          if (round) await setRoundPrintState(updated.local_session_id, round.round_local_id, "print_failed");
-        }
-        bumpProj();
-        toast.push({ tone: "success", message: `Added ${extra} more ${line.name} (offline)`, detail: "Sent to the kitchen as a new round — it syncs when you reconnect." });
+        setBillChange(null);
+        setView("add_items");
       } catch (e) {
-        toast.push({ tone: "warning", message: "The extra quantity could not be saved offline.", detail: classifyError(e).message });
+        toast.push({ tone: "warning", message: "Could not prepare the extra quantity.", detail: classifyError(e).message });
       } finally {
         roundInFlight.current = false;
         setEditingLineId(null);
       }
     },
-    [input.offlineScope, input.shiftId, input.onKitchenBatch, selected, addItemsGate, toast, offlineSessionForSelected, bumpProj],
+    [selected, addItemsGate, input.offlineScope, input.shiftId, offlineCapture, toast],
   );
 
   // --- Level 2D: settlement ---------------------------------------------------
@@ -1701,6 +1679,10 @@ export function useDineInWorkspace(input: {
           }),
         );
         setSplitLastPaid({ display_no: result.display_no, amount: result.amount, method: result.method });
+        // Read the server drawer after settlement. Never post cash again or retry a payment on a read failure.
+        if (useShift.getState().shift?.id === input.shiftId) {
+          void input.refreshCashBox().catch(() => undefined);
+        }
         notifyPosSettled(); // 1.0.41 (BUG 02 R5) — a part-paid order shows its due on every surface
         // 1.0.40 (guest-level split) — this guest's own receipt: only the items of THIS split, the server's
         // amount, numbered <order_number>-<split_no>. Presentation never undoes the settled split.
@@ -1743,7 +1725,7 @@ export function useDineInWorkspace(input: {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [splitState, tables, ctx, offlineCapture, input.currency, input.offlineScope, input.onPresentReceipt, input.shiftId, pos, selected, projectionSplit, bumpProj, serverPathLost],
+    [splitState, tables, ctx, offlineCapture, input.refreshCashBox, input.currency, input.offlineScope, input.onPresentReceipt, input.shiftId, pos, selected, projectionSplit, bumpProj, serverPathLost],
   );
 
   // Phase 2: a persisted REMOVAL or REDUCTION needs an audited reason; a plain
@@ -1830,13 +1812,12 @@ export function useDineInWorkspace(input: {
 
   const editSentLine = useCallback(
     async (line: BillLine, newQuantity: number, reason: string | null = null) => {
+      if (newQuantity > line.quantity) {
+        await queueExtraQuantity(line, newQuantity - line.quantity);
+        return;
+      }
+      if (newQuantity === line.quantity) return;
       if (offlineCapture) {
-        // 1.0.38 (native Bug 5) — an INCREASE is new demand in a new round (never a rewrite of the sent
-        // round); a decrease / removal stays the audited line edit through the version chain.
-        if (newQuantity > line.quantity) {
-          await sendExtraQuantityOffline(line, newQuantity - line.quantity);
-          return;
-        }
         await captureSentEditOffline(
           line,
           (orderId, expectedVersion, clientOpId) =>
@@ -1912,7 +1893,7 @@ export function useDineInWorkspace(input: {
         setEditingLineId(null);
       }
     },
-    [tables, ctx, toast, pos, selected, input, offlineCapture, captureSentEditOffline, serverPathLost, sendExtraQuantityOffline],
+    [tables, ctx, toast, pos, selected, input, offlineCapture, captureSentEditOffline, serverPathLost, queueExtraQuantity],
   );
 
   const onEditSentQty = useCallback(
