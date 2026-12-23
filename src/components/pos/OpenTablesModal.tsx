@@ -223,7 +223,7 @@ export function OpenTablesModal(props: {
                         }
                       }}
                     >
-                      <td className="px-2 py-2 font-bold text-ink">{t.name} <span className={t.checkBill ? "text-orange-800" : "text-red-800"}>{t.checkBill ? "Check Bill" : "Occupied"}</span></td>
+                      <td className="px-2 py-2 font-bold text-ink">{t.name} <span className={t.checkBill ? "text-floor-requested-ink" : "text-floor-occupied-ink"}>{t.checkBill ? "Check Bill" : "Occupied"}</span></td>
                       <td className="px-2 py-2 text-sub">{section ?? "—"}</td>
                       <td className="px-2 py-2 text-sub">{t.order_number ? `#${t.order_number}` : "—"}</td>
                       <td className="px-2 py-2 text-sub">{elapsed ?? "—"}</td>
