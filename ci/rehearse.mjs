@@ -23,13 +23,18 @@ async function install(file, label, want) {
 }
 
 async function open() {
-  const child = spawn(exe(), [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222" }, stdio: "ignore" });
+  const child = spawn(exe(), [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222 --remote-allow-origins=*" }, stdio: "ignore" });
   let page;
-  for (let i = 0; i < 90 && !page; i++) {
+  for (let i = 0; i < 150 && !page; i++) {
     await wait(1000);
     try { page = (await (await fetch("http://127.0.0.1:9222/json")).json()).find((t) => t.type === "page" && /tauri\.localhost/.test(t.url)); } catch { /* not up yet */ }
   }
-  if (!page) throw new Error("the app window did not appear");
+  if (!page) {
+    let seen = "no debugging port"; try { seen = await (await fetch("http://127.0.0.1:9222/json")).text(); } catch { /* none */ }
+    console.log("exit code", child.exitCode, "| targets", seen);
+    try { console.log(execFileSync("pwsh", ["-NoProfile", "-File", "ci/look.ps1"], { encoding: "utf8" })); } catch (e) { console.log(String(e)); }
+    throw new Error("the app window did not appear");
+  }
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   let n = 0; const waiting = new Map();
