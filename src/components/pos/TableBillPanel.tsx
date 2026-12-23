@@ -24,6 +24,7 @@ export type TableBillPanelProps = {
   openGate: Gate;
   /** Level 2B: entering Add Items mode for this table. */
   addItemsGate: Gate;
+  onCheckBill?: () => void;
   onAddItems: () => void;
   onOpenTable: () => void;
   onOpenShift: () => void;
@@ -281,6 +282,12 @@ export function TableBillPanel(props: TableBillPanelProps) {
             <Glyph name="pay" size={18} />
             Pay Full Bill
           </GatedButton>
+        )}
+
+        {table?.occupied && props.onCheckBill && (
+          <Button variant="outline" size="lg" className="mb-2 w-full" disabled={table.checkBill === true} onClick={props.onCheckBill}>
+            {table.checkBill ? "Check Bill requested" : "Check Bill"}
+          </Button>
         )}
 
         {/* Phase E — Split Bill. Shown right under Pay Full Bill, gated on pos.split_bill.
