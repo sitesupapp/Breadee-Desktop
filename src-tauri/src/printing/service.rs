@@ -600,6 +600,7 @@ mod tests {
             paid_amount: None,
             balance_due: None,
             tender_currency: None,
+            total_usd: None,
             tender_total: None,
             tendered: None,
             change: None,
