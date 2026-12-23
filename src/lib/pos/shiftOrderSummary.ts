@@ -90,6 +90,7 @@ export type ShiftOpenOrder = {
   discount_amount: number;
   total_amount: number | null;
   currency: CurrencyCode | null;
+  usd_to_lbp_rate_snapshot?: number | null;
   table_id: string | null;
   customer_id: string | null;
   /** Delivery only, resolved separately: the caller's name, nothing else. */
@@ -143,7 +144,7 @@ export function orderStatusKey(order: Pick<ShiftOpenOrder, "status"> & MergeProv
 }
 
 const ORDER_COLUMNS =
-  "id, order_number, order_type, status, payment_status, payment_method, subtotal, discount_amount, total_amount, primary_currency_snapshot, table_id, customer_id, cashier_user_id, notes, created_at, merged_into_order_id, merged_into_merge_id";
+  "id, order_number, order_type, status, payment_status, payment_method, subtotal, discount_amount, total_amount, primary_currency_snapshot, usd_to_lbp_rate_snapshot, table_id, customer_id, cashier_user_id, notes, created_at, merged_into_order_id, merged_into_merge_id";
 
 /** Operator wording for a route. Matches the receipts and the routing screen. */
 export function orderRouteLabel(orderType: string): string {
@@ -229,6 +230,7 @@ export function parseOrderRow(raw: unknown): ShiftOpenOrder | null {
     subtotal: numOrNull(r.subtotal),
     discount_amount: num(r.discount_amount),
     total_amount: numOrNull(r.total_amount),
+    usd_to_lbp_rate_snapshot: numOrNull(r.usd_to_lbp_rate_snapshot),
     currency: currency === "LBP" ? "LBP" : currency === "USD" ? "USD" : null,
     table_id: strOrNull(r.table_id),
     customer_id: strOrNull(r.customer_id),
