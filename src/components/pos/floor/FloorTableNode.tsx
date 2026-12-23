@@ -41,16 +41,15 @@ export function FloorTableNode({
   const { element, state } = model;
   const radius = Math.min(element.w, element.h) * shapeRadiusFraction(element.shape);
 
-  // Status treatment. Free and reserved lean on themed neutrals; the open bill is
-  // the one operational highlight, in the fixed Option-D blush/coral.
-  const surface =
+  const checking = model.table?.checkBill === true;
+  const surface = checking ? "border-orange-500 bg-orange-100 text-orange-950" :
     model.missing
       ? "border-line bg-slate-100 text-sub"
       : state === "active_bill" || state === "occupied" || state === "mixed_currency"
-        ? "border-floor-active-border bg-floor-active text-floor-active-ink"
+        ? "border-red-500 bg-red-100 text-red-950"
         : state === "reserved"
           ? "border-amber-300 bg-amber-50 text-ink"
-          : "border-line bg-white text-ink";
+          : state === "available" ? "border-green-500 bg-green-100 text-green-950" : "border-line bg-white text-ink";
 
   const showSecondary = density !== "far";
   const nameSize = density === "close" ? "text-base" : density === "far" ? "text-[13px]" : "text-sm";
@@ -62,7 +61,7 @@ export function FloorTableNode({
 
   const ariaLabel = [
     model.name,
-    model.missing ? "unavailable" : state === "active_bill" || state === "occupied" ? "open bill" : "free",
+    checking ? "Check Bill" : model.missing ? "unavailable" : state === "active_bill" || state === "occupied" ? "open bill" : "free",
     model.mergedSources.length > 0 ? `merged with ${model.mergedSources.join(", ")}` : null,
     model.seats != null ? `${model.seats} seats` : null,
     model.elapsedLabel ? `open ${model.elapsedLabel}` : null,
@@ -94,7 +93,8 @@ export function FloorTableNode({
       style={{ transform: counterRotate }}
     >
       <span className={cn("max-w-full truncate font-extrabold", nameSize)}>{model.name}</span>
-      {showSecondary && !model.missing && (
+      {checking && showSecondary && <span className="text-[11px] font-bold">Check Bill</span>}
+      {showSecondary && !checking && !model.missing && (
         <span className="flex items-center justify-center gap-1 text-[11px] font-semibold opacity-80">
           {state === "active_bill" || state === "occupied" ? (
             <>
