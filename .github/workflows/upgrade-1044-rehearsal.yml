@@ -1,0 +1,49 @@
+# CI ONLY. Lives on its own branch and is never merged into the release candidate.
+# Publishes nothing, uses no secret except the run's own read-only token.
+name: Upgrade 1.0.43 to 1.0.44 rehearsal
+on:
+  push:
+    branches: ["ci/desktop-1044-dinein-candidate"]
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: 'npm' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - name: Build an unsigned 1.0.44 installer with no real backend
+        run: npm run tauri:build
+        env:
+          VITE_SUPABASE_URL: https://example.invalid
+          VITE_SUPABASE_ANON_KEY: ci-placeholder
+          VITE_APP_ENV: production
+          VITE_SERVER_1038_CONTRACTS: "1"
+      - name: Fetch the published 1.0.43 installer
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          New-Item -ItemType Directory old, rehearsal | Out-Null
+          gh release download desktop-prod-v1.0.43 -R $env:GITHUB_REPOSITORY -p "Breadee_1.0.43_x64-setup.exe" -p SHA256SUMS.txt -D old
+          Get-Content old/SHA256SUMS.txt; Get-FileHash old/*.exe
+      - name: Cut the route to Breadee's servers
+        shell: pwsh
+        run: |
+          "cltlqfqormkhppmbvyrv.supabase.co","raw.githubusercontent.com" | % { Add-Content "$env:WINDIR\System32\drivers\etc\hosts" "`r`n127.0.0.1 $_" }
+          ipconfig /flushdns | Out-Null
+          if (Test-NetConnection cltlqfqormkhppmbvyrv.supabase.co -Port 443 -InformationLevel Quiet) { throw "still reachable" }
+      - name: Upgrade, compare, roll back, compare
+        shell: pwsh
+        run: |
+          $new = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          node ci/rehearse.mjs (Resolve-Path old/Breadee_1.0.43_x64-setup.exe).Path $new
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: upgrade-rehearsal, path: rehearsal, retention-days: 14 }

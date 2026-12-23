@@ -39,6 +39,7 @@ import { modifierChangeRemovesComponents } from "@/lib/pos/editReason";
 import { pendingDemandFor, planSentLineChange } from "@/lib/pos/pendingDemand";
 import { offlineRoundIdentity, type RoundSlipLine } from "@/lib/pos/roundSlip";
 import { canCheckBill, useCheckBill, withCheckBill } from "@/state/checkBill";
+import { CHECK_BILL_POLL_MS, syncCheckBills } from "@/lib/pos/checkBillSync";
 import { clearSplitAttempt, splitAttemptOpId } from "@/lib/pos/splitAttempt";
 import { autoPrintReductionReceipt } from "@/lib/pos/autoPrintRun";
 import { buildReductionReceipt } from "@/lib/pos/reductionReceipt";
@@ -521,6 +522,33 @@ export function useDineInWorkspace(input: {
     const rows = withCheckBill(projectedMap.tables, checkBillMarks, pendingTableId);
     return rows === projectedMap.tables ? projectedMap : { ...projectedMap, tables: rows };
   }, [projectedMap, checkBillMarks, pendingTableId]);
+
+  // Tell the unit's other terminals and hear from them: at once after a change here or a floor reload, then every few
+  // seconds while this floor is on screen. The floor itself is only read again when the answer shows it is behind.
+  const unsentTables = useMemo(() => new Set([...opTotals.keys(), ...structuralHold, ...syncingSettle]), [opTotals, structuralHold, syncingSettle]);
+  const checkBillOutbox = useCheckBill((s) => s.outbox);
+  const floorIsCurrent = projectedFor === tables.map.tables && tables.context.branchId === ctx.branchId && tables.context.tenantId === ctx.tenantId;
+  const checkBillInput = useRef<Parameters<typeof syncCheckBills>[0]>(() => null);
+  checkBillInput.current = () =>
+    ctx.branchId && floorIsCurrent && !tables.offline ? { branchId: ctx.branchId, rows: projectedMap.tables, busy: unsentTables } : null;
+  const checkBillReady = active && pos.allowed && input.online && floorIsCurrent && tables.lastLoadedAt != null;
+  useEffect(() => {
+    if (!checkBillReady) return;
+    let live = true;
+    const run = () => {
+      if (document.visibilityState === "hidden") return;
+      void syncCheckBills(() => checkBillInput.current()).then((behind) => {
+        if (live && behind) void tables.refresh(ctx);
+      });
+    };
+    run();
+    const id = window.setInterval(run, CHECK_BILL_POLL_MS);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkBillReady, ctx, checkBillOutbox, tables.lastLoadedAt]);
 
   // rc.13 — after every reconnect drain, re-read the canonical floor: the work that just replayed is now
   // the server's truth (never a stale pre-sync map on screen).
@@ -2813,8 +2841,8 @@ export function useDineInWorkspace(input: {
   const toggleCheckBill = useCallback(() => {
     if (!selected || !checkBillGate.allowed) return;
     if (selected.check_bill) useCheckBill.getState().clear(selected.id);
-    else useCheckBill.getState().mark(selected);
-  }, [selected, checkBillGate.allowed]);
+    else useCheckBill.getState().mark(selected, unsentTables.has(selected.id));
+  }, [selected, checkBillGate.allowed, unsentTables]);
   const [printingRound, setPrintingRound] = useState<number | null>(null);
   const shownPanelBill = offlineCapture ? offlineBill : tables.bill;
   const printRound = useCallback(

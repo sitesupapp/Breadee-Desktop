@@ -102,8 +102,22 @@ export const BLOCK_CATALOG: BlockSpec[] = [
   { key: "footer", label: "Footer message", kinds: ["kitchen", "customer"], support: "printed" },
 ];
 
+const TAX_NOTE = "Set in the web app. The desktop receipt does not print it.";
+/**
+ * 1.0.44 - tax and charge blocks the web designer added later. The desktop never adds them to a template, but one
+ * that already holds them keeps them where they are: dropping them here made the next desktop save erase the
+ * business's own choice, and the web then showed them all again.
+ */
+const WEB_ONLY_BLOCKS: BlockSpec[] = [
+  { key: "tax_legal", label: "Tax registration details", kinds: ["customer"], support: "not_printed", note: TAX_NOTE },
+  { key: "taxable_subtotal", label: "Taxable subtotal", kinds: ["customer"], support: "not_printed", note: TAX_NOTE },
+  { key: "taxes", label: "Taxes", kinds: ["customer"], support: "not_printed", note: TAX_NOTE },
+  { key: "charges", label: "Service charges & fees", kinds: ["customer"], support: "not_printed", note: TAX_NOTE },
+  { key: "tip", label: "Tip", kinds: ["customer"], support: "not_printed", note: TAX_NOTE },
+];
+
 export const BLOCK_BY_KEY: Record<string, BlockSpec> = Object.fromEntries(
-  BLOCK_CATALOG.map((b) => [b.key, b]),
+  [...BLOCK_CATALOG, ...WEB_ONLY_BLOCKS].map((b) => [b.key, b]),
 );
 
 function catalogFor(kind: ReceiptKind): BlockSpec[] {
@@ -131,7 +145,7 @@ export function defaultTemplate(kind: ReceiptKind): TemplateConfig {
  * before a block existed sees it rather than having it silently hidden.
  */
 export function normalizeTemplate(kind: ReceiptKind, raw: unknown): TemplateConfig {
-  const allowed = new Set(catalogFor(kind).map((b) => b.key));
+  const allowed = new Set([...BLOCK_CATALOG, ...WEB_ONLY_BLOCKS].filter((b) => b.kinds.includes(kind)).map((b) => b.key));
   const source = raw && typeof raw === "object" ? (raw as { blocks?: unknown; size?: unknown }) : {};
   const seen = new Set<string>();
   const blocks: BlockConfig[] = [];

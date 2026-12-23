@@ -295,7 +295,11 @@ export type PosRpcName =
   // R4 (1.0.36) — the branch's shifts as a JSON array, for the supervisor Force-End browser (lists
   // OPEN shifts to hand over). SECURITY DEFINER: seeing OTHER cashiers' shifts needs owner or
   // pos.view_all_shifts, otherwise only the caller's own — the correct server gate for the browser.
-  | "pos_shifts_list";
+  | "pos_shifts_list"
+  // 1.0.44 (FEATURE-01) - Check Bill shared by the terminals of one unit: tell one wish, read which bills are marked.
+  // Display only, gated pos.tables.view + the unit; absent on an older backend. See lib/pos/checkBillSync.ts.
+  | "pos_check_bill_set"
+  | "pos_check_bill_state";
 
 /** Raised for any server-side refusal, carrying the server's own wording. 1.0.38 (C1): it also keeps
  *  the HTTP `status` and the PostgreSQL/PostgREST `code` (+ `details`, where pos_op_error puts its
