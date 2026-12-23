@@ -15,16 +15,6 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-node@v4
         with: { node-version: '24', cache: 'npm' }
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: src-tauri }
-      - run: npm ci
-      - name: Build an unsigned 1.0.44 installer with no real backend
-        run: npm run tauri:build
-        env:
-          VITE_SUPABASE_URL: https://example.invalid
-          VITE_SUPABASE_ANON_KEY: ci-placeholder
-          VITE_APP_ENV: production
-          VITE_SERVER_1038_CONTRACTS: "1"
       - name: Fetch the published 1.0.43 installer
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -38,6 +28,19 @@ jobs:
           "cltlqfqormkhppmbvyrv.supabase.co","raw.githubusercontent.com" | % { Add-Content "$env:WINDIR\System32\drivers\etc\hosts" "`r`n127.0.0.1 $_" }
           ipconfig /flushdns | Out-Null
           if (Test-NetConnection cltlqfqormkhppmbvyrv.supabase.co -Port 443 -InformationLevel Quiet) { throw "still reachable" }
+      - name: Can the installed app's window be reached here?
+        shell: pwsh
+        run: node ci/rehearse.mjs (Resolve-Path old/Breadee_1.0.43_x64-setup.exe).Path probe; exit $LASTEXITCODE
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - name: Build an unsigned 1.0.44 installer with no real backend
+        run: npm run tauri:build
+        env:
+          VITE_SUPABASE_URL: https://example.invalid
+          VITE_SUPABASE_ANON_KEY: ci-placeholder
+          VITE_APP_ENV: production
+          VITE_SERVER_1038_CONTRACTS: "1"
       - name: Upgrade, compare, roll back, compare
         shell: pwsh
         run: |

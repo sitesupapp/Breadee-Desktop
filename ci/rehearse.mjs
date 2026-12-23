@@ -5,7 +5,7 @@ import { writeFileSync, existsSync, readFileSync, readdirSync, statSync } from "
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
-const [, , OLD, NEW] = process.argv;
+const [, , OLD, NEW] = process.argv; // NEW = "probe": only prove that the window can be reached
 const LOCAL = process.env.LOCALAPPDATA;
 const APPDIR = join(LOCAL, "Breadee");
 const DATA = join(LOCAL, "app.breadee.desktop");
@@ -22,10 +22,14 @@ async function install(file, label, want) {
   say(version().startsWith(want), `${label}: installed version is ${version()}`);
 }
 
+// WebView2 ignores the environment variable in an elevated process, which everything on this machine is; the policy counts.
+const ARGS = "--remote-debugging-port=9222 --remote-allow-origins=*";
+for (const h of ["HKLM", "HKCU"]) ps(`New-Item -Force '${h}:/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments' | Out-Null; Set-ItemProperty '${h}:/Software/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments' -Name 'breadee-desktop.exe' -Value '${ARGS}'`);
+
 async function open() {
   const child = spawn(exe(), [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9222 --remote-allow-origins=*" }, stdio: "ignore" });
   let page;
-  for (let i = 0; i < 150 && !page; i++) {
+  for (let i = 0; i < (NEW === "probe" ? 45 : 120) && !page; i++) {
     await wait(1000);
     try { page = (await (await fetch("http://127.0.0.1:9222/json")).json()).find((t) => t.type === "page" && /tauri\.localhost/.test(t.url)); } catch { /* not up yet */ }
   }
@@ -115,9 +119,10 @@ const files = () => existsSync(join(DATA, "secure")) ? readdirSync(join(DATA, "s
 const sha = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
 
 console.log("1.0.43 installer", sha(OLD), ps(`(Get-AuthenticodeSignature '${OLD}').Status`));
-console.log("1.0.44 installer", sha(NEW), ps(`(Get-AuthenticodeSignature '${NEW}').Status`));
 
 await install(OLD, "start", "1.0.43");
+if (NEW === "probe") { const p = await open(); console.log("PROBE", await p.run(() => location.href + " " + document.body.innerText.slice(0, 120))); await p.close(); process.exit(0); }
+console.log("1.0.44 installer", sha(NEW), ps(`(Get-AuthenticodeSignature '${NEW}').Status`));
 let a = await open(); await a.run(seed); await a.shot("1-old"); await a.close();
 a = await open(); const base = await a.run(read); await a.close();
 say(base.app === "1.0.43" && base.stores.operations.length === 3, `1.0.43 runs with ${base.stores.operations.length} unsynchronized operations saved (${files()})`);
