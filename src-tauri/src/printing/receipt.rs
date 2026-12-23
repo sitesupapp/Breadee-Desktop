@@ -91,6 +91,8 @@ pub struct ReceiptDoc {
     pub delivery_fee: Option<f64>,
     #[serde(default)]
     pub total: f64,
+    #[serde(default)]
+    pub total_usd: Option<f64>,
     // --- On Account (pay later) ---------------------------------------------
     // Present only on an on-account (pay-later) receipt: the server's payment
     // status ("partial" | "unpaid"), what was paid now, and what is still owed -
@@ -509,6 +511,16 @@ pub fn build_receipt_page(doc: &ReceiptDoc, paper: PaperWidth) -> Vec<PageLine> 
             LineStyle::Total,
             Direction::Auto,
         ));
+        if doc.currency == "LBP" && doc.shows("total_usd") {
+            if let Some(usd) = doc.total_usd.filter(|v| v.is_finite()) {
+                out.push(PageLine::pair(
+                    "Total in USD",
+                    format!("\u{24}{usd:.2}"),
+                    LineStyle::Body,
+                    Direction::Auto,
+                ));
+            }
+        }
     }
 
     // A different tender currency is real information: the customer paid LBP
@@ -627,6 +639,7 @@ mod tests {
             paid_amount: None,
             balance_due: None,
             tender_currency: None,
+            total_usd: None,
             tender_total: None,
             tendered: None,
             change: None,
