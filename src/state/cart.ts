@@ -115,8 +115,10 @@ type CartState = {
   /** Ensure an operation id exists for the current cart; returns it. */
   ensureOpId: () => string;
   setSavedOrder: (order: SubmitOrderResult | null) => void;
-  /** The lines to send now under `opId`: the round that is still unanswered, or everything buffered. */
-  beginRound: (opId: string) => { sending: CartLine[]; first: CartLine[] | null };
+  /** The lines to send now under `opId`: the round that is still unanswered, exactly as first sent, or everything buffered. */
+  beginRound: (opId: string) => CartLine[];
+  /** True when a line of the unanswered round was reduced, removed or changed since: a retry will not carry that. */
+  roundChanged: () => boolean;
   /** Breadee refused the round outright, so nothing was kept under its id and it may change freely. */
   roundRefused: () => void;
   /** `onBill` is on the bill. What is buffered beyond it stays as a new round; its line count is returned. */
@@ -235,7 +237,9 @@ export const useCart = create<CartState>((set, get) => ({
       // 1.0.44 - an emptied buffer may still hold the operation id of a round nobody answered. Whoever starts here
       // starts a NEW round: under the old id Breadee would answer with the old one and these items would never reach
       // a bill. With the id goes the undo, which would bring that round's line back.
-      set(state.attempt ? { owner, clientOpId: null, attempt: null, lastRemoved: null } : { owner });
+      // The same goes for the id a takeaway or delivery order left behind.
+      const leftover = state.attempt !== null || (state.owner !== null && !sameOwner(state.owner, owner));
+      set(leftover ? { owner, clientOpId: null, attempt: null, lastRemoved: null } : { owner });
       return true;
     }
     if (sameOwner(state.owner, owner)) return true;
@@ -362,11 +366,14 @@ export const useCart = create<CartState>((set, get) => ({
 
   beginRound: (opId) => {
     const { attempt, lines } = get();
-    if (attempt?.opId !== opId) {
-      set({ attempt: { opId, lines } });
-      return { sending: lines, first: null };
-    }
-    return { sending: onlyAdds(attempt.lines, lines) ? attempt.lines : lines, first: attempt.lines };
+    if (attempt?.opId === opId) return attempt.lines;
+    set({ attempt: { opId, lines } });
+    return lines;
+  },
+
+  roundChanged: () => {
+    const { attempt, lines } = get();
+    return attempt !== null && !onlyAdds(attempt.lines, lines);
   },
 
   roundRefused: () => set({ attempt: null }),

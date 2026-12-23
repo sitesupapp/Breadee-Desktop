@@ -1289,7 +1289,8 @@ export function useDineInWorkspace(input: {
     if (!submitGate.allowed) return;
     roundInFlight.current = true;
     setRoundBusy(true);
-    const kept = (n: number) => {
+    const kept = (n: number, changed: boolean) => {
+      if (changed) toast.push({ tone: "warning", message: "Sent as first submitted. Your later changes are NOT in it.", detail: "Tell the kitchen, and correct the items on the bill." });
       if (n > 0) toast.push({ tone: "info", message: "Items added since are still waiting.", detail: "Press Submit round to send them as the next round." });
     };
     try {
@@ -1348,10 +1349,11 @@ export function useDineInWorkspace(input: {
         if (round) {
           input.onRoundSlip({ roundId: round.operation_id, orderRef: identity.orderRef, round: identity.round, tableName: selected.name, lines: submitted.map(slipLine) });
         }
+        const changed = useCart.getState().roundChanged();
         const waiting = useCart.getState().completeRound(submitted); // clear ONLY after the durable capture succeeded
         bumpProj();
         toast.push({ tone: "success", message: "Round sent (offline)", detail: "Saved on this device — it will sync when you reconnect." });
-        kept(waiting);
+        kept(waiting, changed);
         return;
       }
       // 1.0.38 (PERF R1) — re-check the shared store before the server path; the cart is kept untouched.
@@ -1366,21 +1368,23 @@ export function useDineInWorkspace(input: {
       // cleared. This - and not a re-read of the bill - is what the kitchen
       // ticket is built from, because the bill contains every earlier round and
       // reprinting those would have the kitchen cook them again.
-      // A retry of a round nobody answered is that same round; what was added since is not in it.
-      const { sending, first } = useCart.getState().beginRound(opId);
+      // A retry of a round nobody answered is that same round, exactly: one operation id always means one set of
+      // lines, whether Breadee had it already or not. What was added since waits; what was changed since is said.
+      const submitted = useCart.getState().beginRound(opId);
+      const changed = useCart.getState().roundChanged();
       let waiting = 0;
       // The sequence itself lives in `performRound` so it is testable; this is
       // the same build -> submit -> clear -> refresh order the tests pin.
       const outcome = await performRound({
         ctx: { ...roundCtx, table: selected },
-        lines: sending,
+        lines: submitted,
         clientOpId: opId,
         menu: input.menu,
         submit: submitOrder,
         // Accepted. Only now does the buffer go - and with it the operation id,
         // so the NEXT round mints a fresh one.
-        clearBuffer: (saved) => {
-          waiting = useCart.getState().completeRound(saved.idempotent && first ? first : sending);
+        clearBuffer: () => {
+          waiting = useCart.getState().completeRound(submitted);
         },
         refresh: async () => {
           await tables.refresh(ctx);
@@ -1392,15 +1396,13 @@ export function useDineInWorkspace(input: {
         if (roundWasRefused(outcome.error)) useCart.getState().roundRefused();
         throw outcome.error;
       }
-      // What is on the bill: a replayed answer is about the round as it was FIRST sent.
-      const submitted = outcome.result.idempotent && first ? first : sending;
 
       // Discount the batch WE just added, or every successful submit would
       // report itself as somebody else's concurrent round.
       setBillChange(describeBillChange(before, useTables.getState().bill, outcome.result.idempotent ? 0 : 1));
       const { message, detail } = roundOutcomeMessage(outcome.result);
       toast.push({ tone: outcome.result.idempotent ? "info" : "success", message, detail });
-      kept(waiting);
+      kept(waiting, changed);
 
       // ONLY THIS ROUND. `batch_no` is the server's own number for the batch it
       // just appended, so round 2's ticket is labelled round 2 and contains

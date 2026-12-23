@@ -184,19 +184,20 @@ test("BUG-01: a round nobody answered is retried as that same round; an extra ad
   c().claim({ kind: "table", tableId: "T1" });
   c().addLine(pendingDemandFor(line(), 2)!);
   const id = c().ensureOpId();
-  assert.equal(c().beginRound(id).first, null, "the first try");
+  assert.deepEqual([c().beginRound(id).length, c().roundChanged()], [1, false], "the first try");
   // The answer is lost. The cashier adds one more and another item, then presses Submit again.
   c().addLine(pendingDemandFor(line(), 1)!);
   c().addLine(pendingDemandFor(line({ menu_item_id: "22222222-2222-4222-8222-222222222222", name: "Fries" }), 1)!);
   assert.equal(c().ensureOpId(), id);
   const again = c().beginRound(id);
-  assert.deepEqual(again.sending.map((l) => [l.name, l.quantity]), [["Burger", 2]], "Breadee would answer with the first round, so only that is sent");
-  assert.equal(c().completeRound(again.sending), 2);
+  assert.deepEqual(again.map((l) => [l.name, l.quantity]), [["Burger", 2]], "Breadee would answer with the first round, so only that is sent");
+  assert.equal(c().roundChanged(), false, "additions wait by themselves, nothing to warn about");
+  assert.equal(c().completeRound(again), 2);
   assert.deepEqual(c().lines.map((l) => [l.name, l.quantity]), [["Burger", 1], ["Fries", 1]], "nothing is lost and nothing is sent twice");
   assert.notEqual(c().clientOpId, id, "the next round is a new operation");
   assert.deepEqual([c().owner, c().attempt], [{ kind: "table", tableId: "T1" }, null]);
   // An ordinary round leaves an empty buffer, as before.
-  assert.equal(c().completeRound(c().beginRound(c().ensureOpId()).sending), 0);
+  assert.equal(c().completeRound(c().beginRound(c().ensureOpId())), 0);
   assert.deepEqual([c().lines, c().owner, c().clientOpId, c().attempt], [[], null, null, null]);
 });
 
@@ -208,7 +209,7 @@ test("BUG-01: the id of an unanswered round never reaches another table or anoth
   c().beginRound(id);
   c().removeLine(key);
   c().undoRemove();
-  assert.equal(c().beginRound(id).first?.length, 1, "an undo on the same table is still that round");
+  assert.deepEqual([c().beginRound(id).length, c().roundChanged()], [1, false], "an undo on the same table is still that round");
   c().removeLine(key);
   assert.equal(c().claim({ kind: "table", tableId: "T2" }), true);
   assert.deepEqual([c().attempt, c().clientOpId, c().lastRemoved], [null, null, null]);
@@ -216,7 +217,23 @@ test("BUG-01: the id of an unanswered round never reaches another table or anoth
   assert.notEqual(c().ensureOpId(), id);
 });
 
-test("BUG-01: an item added while another line was reduced is not lost when Breadee already had the round", () => {
+test("BUG-01: the id a takeaway or delivery order left behind never reaches a table round", () => {
+  const c = () => useCart.getState();
+  for (const owner of [{ kind: "takeaway" }, { kind: "delivery", customerId: "C1" }] as const) {
+    c().reset();
+    c().claim(owner);
+    const key = c().addLine(pendingDemandFor(line(), 1)!);
+    const id = c().ensureOpId();
+    c().removeLine(key);
+    c().claim(owner);
+    assert.equal(c().clientOpId, id, "the same order keeps its id, as in 1.0.43");
+    c().claim({ kind: "table", tableId: "T5" });
+    c().addLine(pendingDemandFor(line(), 1)!);
+    assert.notEqual(c().ensureOpId(), id);
+  }
+});
+
+test("BUG-01: a retry is always the round as first sent; what changed since is said, what was added since waits", () => {
   const c = () => useCart.getState();
   c().claim({ kind: "table", tableId: "T1" });
   const burger = c().addLine(pendingDemandFor(line(), 3)!);
@@ -224,11 +241,27 @@ test("BUG-01: an item added while another line was reduced is not lost when Brea
   c().beginRound(id);
   c().setQuantity(burger, 1);
   c().addLine(pendingDemandFor(line({ menu_item_id: "22222222-2222-4222-8222-222222222222", name: "Cola" }), 1)!);
-  const { sending, first } = c().beginRound(id);
-  assert.deepEqual(sending.map((l) => l.quantity), [1, 1], "the cashier's version, in case Breadee never had the first");
-  // Breadee answers "already sent": the bill holds three burgers and no cola.
-  assert.equal(c().completeRound(first!), 1);
-  assert.deepEqual(c().lines.map((l) => [l.name, l.quantity]), [["Cola", 1]]);
+  // Sent again and again, whatever became of each try: the same id always carries the same lines.
+  for (let i = 0; i < 2; i++) assert.deepEqual(c().beginRound(id).map((l) => [l.name, l.quantity]), [["Burger", 3]]);
+  assert.equal(c().roundChanged(), true, "the cashier is told that the smaller quantity did not go");
+  assert.equal(c().completeRound(c().beginRound(id)), 1);
+  assert.deepEqual(c().lines.map((l) => [l.name, l.quantity]), [["Cola", 1]], "the cola waits once, under a new id");
+  assert.equal(c().roundChanged(), false);
+  // A changed note or a removed line counts too.
+  for (const change of [(k: string) => c().setNote(k, "no nuts"), (k: string) => c().removeLine(k)]) {
+    c().reset();
+    c().claim({ kind: "table", tableId: "T1" });
+    const k = c().addLine(pendingDemandFor(line(), 1)!);
+    c().addLine(pendingDemandFor(line({ menu_item_id: "22222222-2222-4222-8222-222222222222", name: "Cola" }), 1)!);
+    c().beginRound(c().ensureOpId());
+    change(k);
+    assert.equal(c().roundChanged(), true);
+  }
+  // Both ways of sending say so, and read it before the buffer is cleared.
+  const ws = read("src/screens/pos/DineInWorkspace.tsx");
+  const send = ws.slice(ws.indexOf("const sendRound = useCallback"), ws.indexOf("const readTableState"));
+  assert.equal(send.match(/const changed = useCart\.getState\(\)\.roundChanged\(\);[\s\S]*?completeRound\(submitted\)[\s\S]*?kept\(waiting, changed\);/g)?.length, 2);
+  assert.match(send, /if \(changed\) toast\.push\(\{ tone: "warning"/);
 });
 
 test("BUG-01: only an outright refusal frees the round to change; a lost answer never does", () => {
@@ -243,7 +276,7 @@ test("BUG-01: only an outright refusal frees the round to change; a lost answer 
   c().beginRound(id);
   c().roundRefused();
   c().addLine(pendingDemandFor(line(), 1)!);
-  assert.equal(c().beginRound(id).sending[0].quantity, 3);
+  assert.equal(c().beginRound(id)[0].quantity, 3);
 });
 
 test("BUG-01 offline: a round whose online answer was lost is captured under the same operation id, so syncing cannot add it twice", async () => {
