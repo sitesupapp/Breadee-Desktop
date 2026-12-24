@@ -660,6 +660,11 @@ export function useDineInWorkspace(input: {
     [selected, cart.owner, input.cartLines],
   );
   const hasUnsentRound = roundLines.length > 0;
+  /** 1.0.44 - this table's round that was sent without an answer back, shown until Breadee answers it. */
+  const unansweredRound = useMemo(
+    () => (roundLines.length > 0 && cart.attempt ? { lines: cart.attempt.lines, changed: useCart.getState().roundChanged() } : null),
+    [roundLines, cart.attempt],
+  );
 
   // Level 2C gates. Each combines the permission-map answer with the desktop's
   // own preconditions (shift, connection, an actual bill to act on).
@@ -2936,6 +2941,7 @@ export function useDineInWorkspace(input: {
           billError={offlineCapture ? null : tables.billError}
           refreshing={offlineCapture ? false : tables.refreshing || tables.billLoading}
           billChange={billChange}
+          unanswered={unansweredRound}
           lines={roundLines}
           selectedKey={input.cartSelectedKey}
           subtotal={roundSubtotal}
@@ -2960,7 +2966,7 @@ export function useDineInWorkspace(input: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       selected, tables.bill, tables.billLoading, tables.billError, tables.refreshing, offlineCapture, offlineBill, billChange,
-      roundLines, input.cartSelectedKey, roundSubtotal, input.currency, roundBusy, submitGate,
+      roundLines, unansweredRound, input.cartSelectedKey, roundSubtotal, input.currency, roundBusy, submitGate,
       sendRound, discardRound, requestLeaveAddItems,
       editSentGate.allowed, editingLineId, onEditSentQty, onRemoveSentLine, onEditSentModifiers, itemHasModifiers,
     ],

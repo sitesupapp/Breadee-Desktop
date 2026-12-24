@@ -26,6 +26,11 @@ export type DineInRoundPanelProps = {
   refreshing: boolean;
   /** What changed under the operator since they started this round, if anything. */
   billChange: string | null;
+  /**
+   * 1.0.44 - a round sent without an answer back. Breadee may already have it, so Submit round sends exactly these
+   * lines again under the same operation id; `changed` says a line of it was reduced, removed or edited since.
+   */
+  unanswered?: { lines: CartLine[]; changed: boolean } | null;
   lines: CartLine[];
   selectedKey: string | null;
   subtotal: number;
@@ -101,6 +106,28 @@ export function DineInRoundPanel(props: DineInRoundPanelProps) {
           <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
             <p className="text-xs font-bold text-amber-900">This table changed while you were adding items</p>
             <p className="mt-0.5 text-xs text-amber-800">{props.billChange}</p>
+          </div>
+        )}
+
+        {props.unanswered && props.unanswered.lines.length > 0 && (
+          <div role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+            <p className="text-xs font-bold text-amber-900">No answer yet for the round you sent</p>
+            <p className="mt-0.5 text-xs text-amber-800">
+              It may already be in the kitchen. Submit round sends exactly this round again, never twice:
+            </p>
+            <ul className="mt-1 text-xs font-semibold text-amber-900">
+              {props.unanswered.lines.map((l) => (
+                <li key={l.key}>
+                  {l.quantity} x {l.name}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs text-amber-800">Anything added beyond it waits here as the next round.</p>
+            {props.unanswered.changed && (
+              <p className="mt-1 text-xs font-bold text-red-700">
+                You reduced, removed or changed an item of that round. That change will NOT be sent: correct it on the bill once the round is there.
+              </p>
+            )}
           </div>
         )}
 

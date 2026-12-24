@@ -367,8 +367,11 @@ export const useCart = create<CartState>((set, get) => ({
   beginRound: (opId) => {
     const { attempt, lines } = get();
     if (attempt?.opId === opId) return attempt.lines;
-    set({ attempt: { opId, lines } });
-    return lines;
+    // Each line gets its id in this round now, so the same ids go out on every retry and, if the round is then
+    // captured offline, become its offline line ids too (`CartLine.round_line_id`).
+    const sent = lines.map((l) => ({ ...l, round_line_id: newClientOpId() }));
+    set({ attempt: { opId, lines: sent } });
+    return sent;
   },
 
   roundChanged: () => {
