@@ -1139,7 +1139,9 @@ export function draftLineFromCart(c: CartLine): Omit<DineDraftLine, "line_id" | 
     // restarts with the app, so they collide across rounds/sessions/restarts AND are not a uuid (the
     // server casts client_line_id ::uuid — the rc.8 round-replay failure). The line id is the local
     // entity id the split/edit engines correlate through pos_order_item_map, so it must be unique.
-    line_id: nid(),
+    // 1.0.44 - except a round first tried online and unanswered: its lines keep the ids that online try carried,
+    // so the lines Breadee kept map back here whichever request it kept (`CartLine.round_line_id`).
+    line_id: isUuid(c.round_line_id) ? c.round_line_id : nid(),
     menu_item_id: c.menu_item_id,
     name: c.name,
     base_price: c.base_price,
