@@ -123,6 +123,9 @@ export function DineInRoundPanel(props: DineInRoundPanelProps) {
               ))}
             </ul>
             <p className="mt-1 text-xs text-amber-800">Anything added beyond it waits here as the next round.</p>
+            <p className="mt-1 text-xs text-amber-800">
+              Without a connection it is kept here and not sent: Breadee may already have it. Before entering these items again, check the bill.
+            </p>
             {props.unanswered.changed && (
               <p className="mt-1 text-xs font-bold text-red-700">
                 You reduced, removed or changed an item of that round. That change will NOT be sent: correct it on the bill once the round is there.

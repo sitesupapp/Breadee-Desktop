@@ -2280,6 +2280,9 @@ function PosWorkspaceInner() {
 
         const result = await payOrder({ orderId, method: input.method, currency: input.currency, discount: input.discount, clientOpId: payOpId, deadlineMs: INTERACTIVE_MONEY_DEADLINE_MS });
         existingPayOps.current.delete(orderId);
+        // 1.0.44 (BUG-02) - the drawer is re-read the moment the payment is confirmed, not after the receipt is
+        // assembled (which may wait up to 2.5 s for the order's saved rate on a slow link).
+        void shiftStore.refreshCashBox();
 
         // An existing order's lines come from the SERVER: there is no cart
         // behind it, and a receipt assembled from whatever the buffer happens to
@@ -2317,7 +2320,6 @@ function PosWorkspaceInner() {
           else if (step === "reset-cart") newOrder();
         }
 
-        void shiftStore.refreshCashBox();
         toast.push({ tone: "success", message: `Paid - order ${result.order_number}` });
 
         // Paying without having pressed Send is a normal takeaway flow, and the

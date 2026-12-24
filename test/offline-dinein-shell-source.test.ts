@@ -148,7 +148,8 @@ test("Phase D + rc.9: Dine-In SPLIT is offline-capable via CAPTURE over the ONE 
   assert.match(src, /projectionSplit\(p, selected\.name\)/);
   assert.match(src, /loadSplitState\(order\.id\)/, "online split-state load preserved");
   // paySplit offline captures a leg via the generalized split capture (same split_settle op + handler).
-  assert.match(src, /if \(offlineCapture\)[\s\S]{0,2600}splitOperationalBillOffline\(/);
+  // 1.0.44 - the window grew by the guard that refuses a leg while an online split of the bill has no answer.
+  assert.match(src, /if \(offlineCapture\)[\s\S]{0,3200}splitOperationalBillOffline\(/);
   assert.match(src, /await settleSplit\(/, "online settleSplit path preserved");
 });
 

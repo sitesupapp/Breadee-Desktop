@@ -82,12 +82,6 @@ export type CartLine = {
    * kept apart from Cost Control's `removed_ingredients` channel.
    */
   removed_ingredients?: string[];
-  /**
-   * 1.0.44 - this line's id in the table round it was sent in, set when the round is first tried (`beginRound`).
-   * It travels as `client_line_id` and is the line's id if that same round is captured offline, so whichever of
-   * the two requests Breadee keeps, the offline split and edit find the line (`pos_order_item_map`).
-   */
-  round_line_id?: string;
 };
 
 /** The full menu payload a POS route needs, loaded once per tenant/branch. */
