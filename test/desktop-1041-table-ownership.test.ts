@@ -96,8 +96,9 @@ test("Dine-In applies the verdict to open / add / pay / split / move / merge onl
   assert.match(src, /offlineCaptureNow && selected\s*\? serverOffOwnership\(/);
   assert.match(src, /if \(serverOffOwnershipReason\) return \{ allowed: false, reason: serverOffOwnershipReason \};/, "open + add items");
   assert.match(src, /if \(g\.allowed && serverOffOwnershipReason\) return \{ allowed: false, reason: serverOffOwnershipReason \};/, "pay");
-  assert.match(src, /move: owned\(/);
-  assert.match(src, /merge: owned\(/);
+  // 1.0.44 — offline, the unanswered-round hold (answered) wraps the ownership hold.
+  assert.match(src, /move: (answered\()?owned\(/);
+  assert.match(src, /merge: (answered\()?owned\(/);
   assert.match(src, /const notOurs = await serverOffReasonFor\(destinationId\);/, "a move destination must be ours");
   assert.match(src, /for \(const id of sourceTableIds\) \{\s*const notOurs = await serverOffReasonFor\(id\);/, "every merge source must be ours");
   assert.match(src, /if \(ownershipReasonRef\.current\) return setSplitError\(ownershipReasonRef\.current\);/, "split");

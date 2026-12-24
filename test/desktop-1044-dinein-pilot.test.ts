@@ -266,8 +266,9 @@ test("BUG-01: a retry is always the round as first sent; what changed since is s
 
 test("BUG-01: only an outright refusal frees the round to change; a lost answer never does", () => {
   const err = (status: number | null) => new PosRpcError("pos_submit_order", "x", { status });
-  for (const s of [400, 404, 409, 422]) assert.equal(roundWasRefused(err(s)), true, String(s));
-  for (const s of [null, 0, 401, 403, 408, 429, 500, 503]) assert.equal(roundWasRefused(err(s)), false, String(s));
+  for (const s of [400, 409, 422]) assert.equal(roundWasRefused(err(s)), true, String(s));
+  // 404/405 can be passing service states (schema reload, read-only failover): the round may still be kept.
+  for (const s of [null, 0, 401, 403, 404, 405, 408, 429, 500, 503]) assert.equal(roundWasRefused(err(s)), false, String(s));
   assert.equal(roundWasRefused(new TypeError("Failed to fetch")), false);
   const c = () => useCart.getState();
   c().claim({ kind: "table", tableId: "T1" });

@@ -84,6 +84,9 @@ export function hasSplitAttempt(scope: SplitAttemptScope, orderId: string, deps:
   return read(keyOf(scope, orderId), s) !== null;
 }
 
+export const SPLIT_UNANSWERED_REASON =
+  "A split payment for this bill was sent but no answer came back, so it may already be paid. Reconnect and check what is still open before taking another payment.";
+
 /** The server confirmed this order's split: the next one is a new payment. */
 export function clearSplitAttempt(scope: SplitAttemptScope, orderId: string, deps: { storage?: Storage | null } = {}): void {
   const s = deps.storage === undefined ? store() : deps.storage;
