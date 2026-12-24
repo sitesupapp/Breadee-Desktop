@@ -208,9 +208,6 @@ export function buildSubmitPayload(input: {
         base_price: l.base_price,
         quantity: l.quantity,
         kitchen_note: l.kitchen_note && l.kitchen_note.trim() !== "" ? l.kitchen_note.trim() : null,
-        // 1.0.44 - a table round's line id (see `CartLine.round_line_id`), the same one an offline capture of this
-        // round uses. Absent everywhere else, so takeaway and delivery payloads are unchanged.
-        ...(input.orderType === "dine_in" && l.round_line_id ? { client_line_id: l.round_line_id } : {}),
         // Present only when the cashier removed something, so an ordinary order
         // produces byte-for-byte the payload it did before this feature.
         ...(customization ? { customization_json: customization } : {}),

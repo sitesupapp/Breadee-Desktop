@@ -75,6 +75,15 @@ export function splitAttemptOpId(
   return next.id;
 }
 
+/**
+ * True while a split of this order was sent online and its answer is not confirmed. It may have been charged, and a
+ * device offline cannot know: an offline leg for this order would be a second, independent payment, so none is taken.
+ */
+export function hasSplitAttempt(scope: SplitAttemptScope, orderId: string, deps: { storage?: Storage | null } = {}): boolean {
+  const s = deps.storage === undefined ? store() : deps.storage;
+  return read(keyOf(scope, orderId), s) !== null;
+}
+
 /** The server confirmed this order's split: the next one is a new payment. */
 export function clearSplitAttempt(scope: SplitAttemptScope, orderId: string, deps: { storage?: Storage | null } = {}): void {
   const s = deps.storage === undefined ? store() : deps.storage;

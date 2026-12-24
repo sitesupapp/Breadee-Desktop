@@ -109,7 +109,7 @@ export function FloorTableNode({
         <span className="flex items-center justify-center gap-1 text-[11px] font-semibold opacity-80">
           {state === "check_bill" ? (
             <>
-              <Glyph name="print" size={12} />
+              <Glyph name="clock" size={12} />
               <span className="truncate">Check Bill</span>
             </>
           ) : state === "mixed_currency" ? (

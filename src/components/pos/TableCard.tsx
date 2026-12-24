@@ -31,7 +31,7 @@ const STATE_STYLE: Record<TableCardState, { label: string; icon: GlyphName; ring
   available: { label: "Free", icon: "seats", ring: "border-floor-free-border bg-floor-free/50", badge: "bg-floor-free text-floor-free-ink" },
   occupied: { label: "Occupied", icon: "user", ring: "border-floor-occupied-border bg-floor-occupied/50", badge: "bg-floor-occupied text-floor-occupied-ink" },
   active_bill: { label: "Occupied", icon: "pay", ring: "border-floor-occupied-border bg-floor-occupied/50", badge: "bg-floor-occupied text-floor-occupied-ink" },
-  check_bill: { label: "Check Bill", icon: "print", ring: "border-floor-check-border bg-floor-check/60", badge: "bg-floor-check text-floor-check-ink" },
+  check_bill: { label: "Check Bill", icon: "clock", ring: "border-floor-check-border bg-floor-check/60", badge: "bg-floor-check text-floor-check-ink" },
   mixed_currency: { label: "Mixed currency", icon: "info", ring: "border-red-300 bg-red-50/70", badge: "bg-red-100 text-red-800" },
   reserved: { label: "Reserved", icon: "clock", ring: "border-sky-200 bg-sky-50/40", badge: "bg-sky-100 text-sky-800" },
   unknown: { label: "Unknown", icon: "info", ring: "border-line bg-white", badge: "bg-slate-100 text-slate-600" },

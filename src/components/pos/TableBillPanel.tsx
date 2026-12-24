@@ -320,7 +320,7 @@ export function TableBillPanel(props: TableBillPanelProps) {
               aria-pressed={props.checkBill.on}
               onClick={props.checkBill.onToggle}
             >
-              <Glyph name={props.checkBill.on ? "check" : "print"} size={18} />
+              <Glyph name={props.checkBill.on ? "check" : "clock"} size={18} />
               {props.checkBill.on ? "Check Bill requested (tap to undo)" : "Check Bill"}
             </GatedButton>
             {!props.checkBill.gate.allowed && props.checkBill.gate.reason && (

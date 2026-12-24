@@ -279,24 +279,35 @@ test("BUG-01: only an outright refusal frees the round to change; a lost answer 
   assert.equal(c().beginRound(id)[0].quantity, 3);
 });
 
-test("BUG-01 offline: a round whose online answer was lost is captured under the same operation id, so syncing cannot add it twice", async () => {
+test("BUG-01 offline: a round whose online answer was lost is never captured offline; an ordinary offline round still is, once", async () => {
+  // The guard: with an unanswered attempt the offline branch stops before it creates any session, round or ticket.
+  const ws = read("src/screens/pos/DineInWorkspace.tsx");
+  const offline = ws.slice(ws.indexOf("if (offlineCapture && input.offlineScope) {"), ws.indexOf("const before: TableBill"));
+  const gate = offline.indexOf("if (useCart.getState().attempt) {");
+  assert.ok(gate > 0 && gate < offline.indexOf("offlineSessionForSelected()") && gate < offline.indexOf("sendRoundOffline("), "refused before anything is captured");
+  assert.match(offline.slice(gate, offline.indexOf("return;", gate)), /no answer came back[\s\S]*never sent twice/);
+  assert.equal(offline.includes("unansweredOpId"), false, "nothing is captured under the online id any more");
+
+  // What the guard keys on: an attempt exists exactly while an online try has no answer.
   const c = () => useCart.getState();
   c().claim({ kind: "table", tableId: "T1" });
   c().addLine(pendingDemandFor(line(), 2)!);
+  assert.equal(c().attempt, null, "nothing tried yet: an offline round may be captured");
   const id = c().ensureOpId();
   c().beginRound(id);
-  const draft = await openTableOffline({ scope: DSCOPE, tableId: "T1", tableName: "Table 1", seats: 4, currency: "LBP", canonicalOrderId: "ORD-C" });
-  await stageUnsentDraftLines(draft.local_session_id, c().lines.map(draftLineFromCart));
-  await sendRoundOffline(draft.local_session_id, { unansweredOpId: id });
-  const rounds = async () => (await listOperations()).filter((o) => o.operation_type === "dinein_send_round");
-  assert.deepEqual((await rounds()).map((o) => [o.client_op_id, (o.payload as { submit?: { client_op_id?: string } }).submit?.client_op_id ?? id]), [[id, id]]);
-  // The next offline round is its own operation.
-  c().completeRound(c().lines);
+  assert.notEqual(c().attempt, null, "tried online, no answer: kept here, not captured");
+  c().completeRound(c().attempt!.lines);
+  assert.equal(c().attempt, null, "answered: the next round may be captured offline again");
+
+  // An ordinary offline round is captured once, under its own id.
   c().claim({ kind: "table", tableId: "T1" });
   c().addLine(pendingDemandFor(line(), 1)!);
+  const draft = await openTableOffline({ scope: DSCOPE, tableId: "T1", tableName: "Table 1", seats: 4, currency: "LBP", canonicalOrderId: "ORD-C" });
   await stageUnsentDraftLines(draft.local_session_id, c().lines.map(draftLineFromCart));
   await sendRoundOffline(draft.local_session_id, {});
-  assert.equal(new Set((await rounds()).map((o) => o.client_op_id)).size, 2);
+  const rounds = (await listOperations()).filter((o) => o.operation_type === "dinein_send_round");
+  assert.equal(rounds.length, 1);
+  assert.notEqual(rounds[0].client_op_id, id);
 });
 
 test("BUG-01: an extra that still waits is never left out of a payment - Pay, On Account, Split and Check Bill all wait", () => {
@@ -306,7 +317,7 @@ test("BUG-01: an extra that still waits is never left out of a payment - Pay, On
   for (const p of [part("const payGate: Gate", "const select ="), part("const splitGate =", "const projectionSplit"), part("const settledRound =", "return {"), part("const checkBillGate", "const toggleCheckBill")])
     assert.match(p, /hasUnsentRound[^\n]*UNSENT_ROUND_REASON/);
   assert.match(part("const confirmTableOnAccount", "tableOnAccountOffline({"), /!payGate\.allowed\) return/);
-  assert.match(part("const sendRound = useCallback(", "const queueExtra"), /unansweredOpId: unanswered\?\.opId/);
+  assert.match(part("const sendRound = useCallback(", "const queueExtra"), /if \(useCart\.getState\(\)\.attempt\) \{/);
 });
 
 const attempt = (over: Record<string, unknown> = {}) => ({

@@ -40,7 +40,7 @@ import { pendingDemandFor, planSentLineChange, roundWasRefused, UNSENT_ROUND_REA
 import { offlineRoundIdentity, type RoundSlipLine } from "@/lib/pos/roundSlip";
 import { canCheckBill, useCheckBill, withCheckBill } from "@/state/checkBill";
 import { CHECK_BILL_POLL_MS, syncCheckBills } from "@/lib/pos/checkBillSync";
-import { clearSplitAttempt, splitAttemptOpId } from "@/lib/pos/splitAttempt";
+import { clearSplitAttempt, hasSplitAttempt, splitAttemptOpId } from "@/lib/pos/splitAttempt";
 import { autoPrintReductionReceipt } from "@/lib/pos/autoPrintRun";
 import { buildReductionReceipt } from "@/lib/pos/reductionReceipt";
 import { SplitBillPanel } from "@/components/pos/SplitBillPanel";
@@ -660,10 +660,11 @@ export function useDineInWorkspace(input: {
     [selected, cart.owner, input.cartLines],
   );
   const hasUnsentRound = roundLines.length > 0;
-  /** 1.0.44 - this table's round that was sent without an answer back, shown until Breadee answers it. */
+  /** 1.0.44 - this table's round that was sent without an answer back, shown until Breadee answers it. Not while the
+   *  send is still under way: every ordinary Submit round holds an attempt until its answer arrives. */
   const unansweredRound = useMemo(
-    () => (roundLines.length > 0 && cart.attempt ? { lines: cart.attempt.lines, changed: useCart.getState().roundChanged() } : null),
-    [roundLines, cart.attempt],
+    () => (!roundBusy && roundLines.length > 0 && cart.attempt ? { lines: cart.attempt.lines, changed: useCart.getState().roundChanged() } : null),
+    [roundBusy, roundLines, cart.attempt],
   );
 
   // Level 2C gates. Each combines the permission-map answer with the desktop's
@@ -1248,9 +1249,15 @@ export function useDineInWorkspace(input: {
   }, []);
 
   const discardRound = useCallback(() => {
+    // 1.0.44 - a round sent with no answer back may already be on the bill and in the kitchen: never say otherwise.
+    const unanswered = useCart.getState().attempt !== null;
     cart.reset();
     setLeaveConfirm(false);
-    toast.push({ tone: "info", message: "Round discarded", detail: "Nothing was sent to the kitchen." });
+    toast.push(
+      unanswered
+        ? { tone: "warning", message: "Removed from this screen only", detail: "The round you sent may already be on the bill and in the kitchen. Check the bill once the connection is back before entering it again." }
+        : { tone: "info", message: "Round discarded", detail: "Nothing was sent to the kitchen." },
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toast]);
 
@@ -1303,10 +1310,19 @@ export function useDineInWorkspace(input: {
       // Track-C engine (durable op + draft), print locally, then clear the cart ONLY after
       // the durable capture succeeded. The online branch below is unchanged.
       if (offlineCapture && input.offlineScope) {
-        // An online try nobody answered is captured as exactly that round, under its id (see `CartState.attempt`):
-        // whether Breadee took it is only known on sync, and it would then answer with those lines, not with others.
-        const unanswered = useCart.getState().attempt;
-        const submitted = unanswered?.lines ?? useCart.getState().lines;
+        // A round sent online with no answer back may already be on Breadee: it may even have opened this table's
+        // bill. Captured offline, it would be counted twice on this device until sync, and on a table this device
+        // still sees as free its offline bill could never join the one Breadee opened. So it waits, visibly, until
+        // the connection is back and Submit round sends it again under the same id: once, never twice.
+        if (useCart.getState().attempt) {
+          toast.push({
+            tone: "warning",
+            message: "This round was sent but no answer came back.",
+            detail: "It may already be in the kitchen. It stays here until the connection is back; then press Submit round (it is never sent twice).",
+          });
+          return;
+        }
+        const submitted = useCart.getState().lines;
         const draft = await offlineSessionForSelected();
         if (!draft) return;
         // 1.0.38 — STAGE (replace the unsent lines), never append: a retried Send after a failure that
@@ -1317,7 +1333,6 @@ export function useDineInWorkspace(input: {
         const liveShift = useShift.getState().shift;
         const updated = await sendRoundOffline(draft.local_session_id, {
           currentShift: liveShift && input.shiftId === liveShift.id ? { id: liveShift.id, openedAt: liveShift.opened_at ?? null } : null,
-          unansweredOpId: unanswered?.opId ?? null,
         });
         const round = updated.rounds[updated.rounds.length - 1];
         // 1.0.44 - the round's number ON THE BILL (Breadee's rounds first, then this device's). Through 1.0.43 the
@@ -1733,6 +1748,12 @@ export function useDineInWorkspace(input: {
           const po = p.orders.find((o) => o.key === st.order_id);
           if (!po) {
             setSplitError("This bill changed on this device. Reopen Split.");
+            return;
+          }
+          // 1.0.44 - a split of this bill sent online without a confirmed answer may already be paid. An offline leg
+          // would be a second payment the server cannot recognise as the same one, so none is taken until it is known.
+          if (po.orderId && hasSplitAttempt({ tenantId: pos.tenantId, branchId: pos.branch.id }, po.orderId)) {
+            setSplitError("A split payment for this bill was sent but no answer came back, so it may already be paid. Reconnect and check what is still open before taking another payment.");
             return;
           }
           const allocs: { order_item_id?: string | null; line_local?: string | null; quantity: number }[] = [];
