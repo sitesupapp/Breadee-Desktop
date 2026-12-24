@@ -31,6 +31,8 @@ export type DineInRoundPanelProps = {
    * lines again under the same operation id; `changed` says a line of it was reduced, removed or edited since.
    */
   unanswered?: { lines: CartLine[]; changed: boolean } | null;
+  /** 1.0.44 - this table is held offline: a round from this till got no answer (also after a discard or restart). */
+  held?: boolean;
   lines: CartLine[];
   selectedKey: string | null;
   subtotal: number;
@@ -113,7 +115,7 @@ export function DineInRoundPanel(props: DineInRoundPanelProps) {
           <div role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
             <p className="text-xs font-bold text-amber-900">No answer yet for the round you sent</p>
             <p className="mt-0.5 text-xs text-amber-800">
-              It may already be in the kitchen. Submit round sends exactly this round again, never twice:
+              Breadee may already have it, but this till printed no kitchen ticket for it. Submit round sends exactly this round again, never twice:
             </p>
             <ul className="mt-1 text-xs font-semibold text-amber-900">
               {props.unanswered.lines.map((l) => (
@@ -124,13 +126,21 @@ export function DineInRoundPanel(props: DineInRoundPanelProps) {
             </ul>
             <p className="mt-1 text-xs text-amber-800">Anything added beyond it waits here as the next round.</p>
             <p className="mt-1 text-xs text-amber-800">
-              Without a connection it is kept here and not sent: Breadee may already have it. Before entering these items again, check the bill.
+              Without a connection it is kept here and not sent, and nothing else can be done on this table offline until Breadee answers.
             </p>
             {props.unanswered.changed && (
               <p className="mt-1 text-xs font-bold text-red-700">
                 You reduced, removed or changed an item of that round. That change will NOT be sent: correct it on the bill once the round is there.
               </p>
             )}
+          </div>
+        )}
+        {props.held && !(props.unanswered && props.unanswered.lines.length > 0) && (
+          <div role="status" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+            <p className="text-xs font-bold text-amber-900">A round sent from this till for this table got no answer</p>
+            <p className="mt-0.5 text-xs text-amber-800">
+              Breadee may already have it. Offline nothing more can be done on this table; once the connection is back, check the bill before entering items again.
+            </p>
           </div>
         )}
 

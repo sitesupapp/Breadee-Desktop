@@ -93,5 +93,6 @@ export const UNSENT_ROUND_REASON = "Submit or discard the unsent round first.";
  * connection, a server fault or an expired sign-in proves nothing: the round may be on the bill already.
  */
 export function roundWasRefused(e: unknown): boolean {
-  return e instanceof PosRpcError && e.status !== null && e.status >= 400 && e.status < 500 && ![401, 403, 408, 429].includes(e.status);
+  // 404/405 can be passing states of the service itself (a schema reload, a read-only failover): not a refusal.
+  return e instanceof PosRpcError && e.status !== null && e.status >= 400 && e.status < 500 && ![401, 403, 404, 405, 408, 429].includes(e.status);
 }

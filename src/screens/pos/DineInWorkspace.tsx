@@ -40,7 +40,14 @@ import { pendingDemandFor, planSentLineChange, roundWasRefused, UNSENT_ROUND_REA
 import { offlineRoundIdentity, type RoundSlipLine } from "@/lib/pos/roundSlip";
 import { canCheckBill, useCheckBill, withCheckBill } from "@/state/checkBill";
 import { CHECK_BILL_POLL_MS, syncCheckBills } from "@/lib/pos/checkBillSync";
-import { clearSplitAttempt, hasSplitAttempt, splitAttemptOpId } from "@/lib/pos/splitAttempt";
+import { SPLIT_UNANSWERED_REASON, clearSplitAttempt, hasSplitAttempt, splitAttemptOpId } from "@/lib/pos/splitAttempt";
+import {
+  UNANSWERED_ROUND_OFFLINE_REASON,
+  clearSeenUnansweredRounds,
+  clearUnansweredRound,
+  markUnansweredRound,
+  unansweredRoundFor,
+} from "@/lib/pos/unansweredRound";
 import { autoPrintReductionReceipt } from "@/lib/pos/autoPrintRun";
 import { buildReductionReceipt } from "@/lib/pos/reductionReceipt";
 import { SplitBillPanel } from "@/components/pos/SplitBillPanel";
@@ -631,6 +638,13 @@ export function useDineInWorkspace(input: {
     return hits.length > 0 ? historicalShiftlessNotice(hits) : null;
   }, [input.online, selected, tables.bill]);
 
+  /** 1.0.44 - the tables whose round from this till is unanswered (see lib/pos/unansweredRound). Kept on disk. */
+  const markScope = useMemo(() => ({ tenantId: pos.tenantId, branchId: pos.branch.id }), [pos.tenantId, pos.branch.id]);
+  const [markTick, setMarkTick] = useState(0);
+  /** Offline, a table with an unanswered round is held: nothing is captured on it until Breadee is reached. */
+  const heldOffline = (tableId: string | null | undefined): boolean =>
+    !input.online && !!tableId && unansweredRoundFor(markScope, tableId) !== null;
+
   const openGate: Gate = useMemo(() => {
     if (settleSyncHoldReason) return { allowed: false, reason: settleSyncHoldReason };
     if (serverOffOwnershipReason) return { allowed: false, reason: serverOffOwnershipReason };
@@ -638,6 +652,7 @@ export function useDineInWorkspace(input: {
     if (!base.allowed) return base;
     if (!selected) return { allowed: false, reason: "Select a table first." };
     if (!isOpenable(selected)) return { allowed: false, reason: "This table already has an open bill." };
+    if (heldOffline(selected.id)) return { allowed: false, reason: UNANSWERED_ROUND_OFFLINE_REASON };
     // Phase C: offline open routes into the local Track-C engine (durable op + dineDraft),
     // but ONLY when the device is hydrated for offline Dine-In. Otherwise block with a clear
     // readiness reason rather than letting a click surface "Failed to fetch".
@@ -651,7 +666,8 @@ export function useDineInWorkspace(input: {
       };
     }
     return { allowed: true, reason: null };
-  }, [pos.access, hasOpenShift, selected, input.online, input.offlineReady, input.offlineReadyMissing, input.offlineScope, settleSyncHoldReason, serverOffOwnershipReason]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pos.access, hasOpenShift, selected, input.online, input.offlineReady, input.offlineReadyMissing, input.offlineScope, settleSyncHoldReason, serverOffOwnershipReason, markTick, cart.attempt]);
 
   /** Lines currently buffered FOR THIS TABLE. Another owner's lines are not ours. */
   const roundLines = useMemo(
@@ -666,6 +682,19 @@ export function useDineInWorkspace(input: {
     () => (!roundBusy && roundLines.length > 0 && cart.attempt ? { lines: cart.attempt.lines, changed: useCart.getState().roundChanged() } : null),
     [roundBusy, roundLines, cart.attempt],
   );
+  const unansweredMark = useMemo(
+    () => (selected && !roundBusy ? unansweredRoundFor(markScope, selected.id) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, roundBusy, markScope, markTick, cart.attempt, tables.lastLoadedAt],
+  );
+  // Online, a table map read that started after the mark shows Breadee's own state again: the mark ends, unless
+  // this till still holds that round (it then ends with Breadee's answer to it).
+  useEffect(() => {
+    if (!input.online || tables.offline || tables.lastLoadedAt == null) return;
+    const held = useCart.getState().attempt && useCart.getState().owner?.kind === "table" ? (useCart.getState().owner as { tableId: string }).tableId : null;
+    clearSeenUnansweredRounds(markScope, tables.lastLoadedAt, held);
+    setMarkTick((n) => n + 1);
+  }, [input.online, tables.offline, tables.lastLoadedAt, markScope, cart.attempt]);
 
   // Level 2C gates. Each combines the permission-map answer with the desktop's
   // own preconditions (shift, connection, an actual bill to act on).
@@ -703,13 +732,17 @@ export function useDineInWorkspace(input: {
     const owned = (g: Gate): Gate => (g.allowed && serverOffOwnershipReason ? { allowed: false, reason: serverOffOwnershipReason } : g);
     // 1.0.44 - a waiting extra would outlive the bill and turn up on the next guests' round.
     const settledRound = (g: Gate): Gate => (g.allowed && hasUnsentRound ? { allowed: false, reason: UNSENT_ROUND_REASON } : g);
+    // 1.0.44 - offline, a table with an unanswered round from this till is not moved or merged (it may already
+    // hold a bill this device cannot see; the round would also follow it to another table).
+    const answered = (g: Gate): Gate => (g.allowed && heldOffline(selected?.id) ? { allowed: false, reason: UNANSWERED_ROUND_OFFLINE_REASON } : g);
     return {
-      move: owned(unsynced(historical(offlineAware(canMoveTable(pos.access), "move")))),
+      move: answered(owned(unsynced(historical(offlineAware(canMoveTable(pos.access), "move"))))),
       close: settledRound(tableOpGate({ kind: "close", permitted: canCloseTable(pos.access), ...common })),
       clear: settledRound(tableOpGate({ kind: "clear", permitted: canClearTable(pos.access), ...common })),
-      merge: owned(unsynced(historical(offlineAware(canMergeTables(pos.access), "merge")))),
+      merge: answered(owned(unsynced(historical(offlineAware(canMergeTables(pos.access), "merge"))))),
     };
-  }, [pos.access, selected, hasOpenShift, input.online, offlineProjOn, input.offlineReadyMissing, historicalShiftlessReason, structuralHold, serverOffOwnershipReason, hasUnsentRound]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pos.access, selected, hasOpenShift, input.online, offlineProjOn, input.offlineReadyMissing, historicalShiftlessReason, structuralHold, serverOffOwnershipReason, hasUnsentRound, markTick, cart.attempt]);
 
   // Phase C/D — offline capture is live when the backend is unreachable AND the device is
   // hydrated for offline Dine-In. Declared HERE (above the payment gate + the provisional bill)
@@ -724,6 +757,8 @@ export function useDineInWorkspace(input: {
   // after the attempt, and never a silent mid-action switch onto a bill the dialog was not showing.
   const serverPathLost = useCallback(async (): Promise<string | null> => {
     if (await isBackendReachable().catch(() => false)) return null;
+    // 1.0.44 - a round with no answer back is never saved on the device: it waits for the connection.
+    if (useCart.getState().attempt) return "The connection just dropped, so nothing was sent. This round waits here until the connection is back.";
     return input.offlineReady === true && input.offlineScope != null
       ? "The connection just dropped, so nothing was sent. This terminal is now offline — try again to save it on this device."
       : "The connection just dropped, so nothing was sent. Reconnect and try again.";
@@ -1255,7 +1290,7 @@ export function useDineInWorkspace(input: {
     setLeaveConfirm(false);
     toast.push(
       unanswered
-        ? { tone: "warning", message: "Removed from this screen only", detail: "The round you sent may already be on the bill and in the kitchen. Check the bill once the connection is back before entering it again." }
+        ? { tone: "warning", message: "Removed from this screen only", detail: "The round you sent may already be on the bill. This till printed no kitchen ticket for it. Offline this table stays on hold; check the bill once the connection is back before entering it again." }
         : { tone: "info", message: "Round discarded", detail: "Nothing was sent to the kitchen." },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1318,8 +1353,13 @@ export function useDineInWorkspace(input: {
           toast.push({
             tone: "warning",
             message: "This round was sent but no answer came back.",
-            detail: "It may already be in the kitchen. It stays here until the connection is back; then press Submit round (it is never sent twice).",
+            detail: "Breadee may already have it, but this till printed no kitchen ticket for it. It stays here until the connection is back; then press Submit round (it is never sent twice).",
           });
+          return;
+        }
+        // The round itself may have been discarded, or the till restarted: the table stays held all the same.
+        if (heldOffline(selected.id)) {
+          toast.push({ tone: "warning", message: "Nothing was sent.", detail: UNANSWERED_ROUND_OFFLINE_REASON });
           return;
         }
         const submitted = useCart.getState().lines;
@@ -1390,8 +1430,12 @@ export function useDineInWorkspace(input: {
       // reprinting those would have the kitchen cook them again.
       // A retry of a round nobody answered is that same round, exactly: one operation id always means one set of
       // lines, whether Breadee had it already or not. What was added since waits; what was changed since is said.
+      const fresh = useCart.getState().attempt?.opId !== opId;
       const submitted = useCart.getState().beginRound(opId);
       const changed = useCart.getState().roundChanged();
+      // 1.0.44 - stored before the round leaves: until Breadee answers, this table is held offline.
+      markUnansweredRound(markScope, selected.id, opId);
+      setMarkTick((n) => n + 1);
       let waiting = 0;
       // The sequence itself lives in `performRound` so it is testable; this is
       // the same build -> submit -> clear -> refresh order the tests pin.
@@ -1405,6 +1449,7 @@ export function useDineInWorkspace(input: {
         // so the NEXT round mints a fresh one.
         clearBuffer: () => {
           waiting = useCart.getState().completeRound(submitted);
+          clearUnansweredRound(markScope, selected.id, opId);
         },
         refresh: async () => {
           await tables.refresh(ctx);
@@ -1413,9 +1458,16 @@ export function useDineInWorkspace(input: {
       });
 
       if (!outcome.ok) {
-        if (roundWasRefused(outcome.error)) useCart.getState().roundRefused();
+        // Refused outright, or never built on this till (so never sent): nothing was kept under this id.
+        const neverSent = !outcome.steps.includes("build") && fresh;
+        if (neverSent || roundWasRefused(outcome.error)) {
+          useCart.getState().roundRefused();
+          clearUnansweredRound(markScope, selected.id, opId);
+        }
+        setMarkTick((n) => n + 1);
         throw outcome.error;
       }
+      setMarkTick((n) => n + 1);
 
       // Discount the batch WE just added, or every successful submit would
       // report itself as somebody else's concurrent round.
@@ -1468,7 +1520,7 @@ export function useDineInWorkspace(input: {
       setRoundBusy(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, submitGate.allowed, roundCtx, ctx, input.menu, toast, offlineCapture, input.offlineScope, input.currency, input.onKitchenBatch, input.onRoundSlip, tables.map, bumpProj, serverPathLost, offlineSessionForSelected]);
+  }, [selected, submitGate.allowed, roundCtx, ctx, input.menu, toast, offlineCapture, input.offlineScope, input.currency, input.onKitchenBatch, input.onRoundSlip, tables.map, bumpProj, serverPathLost, offlineSessionForSelected, markScope, input.online]);
 
   /**
    * 1.0.44 (BUG-01) - MORE of an already sent item is new demand, online and offline alike: it goes into this
@@ -1546,8 +1598,14 @@ export function useDineInWorkspace(input: {
       | { ok: false; reason: string }
     > => {
       if (!input.offlineScope) return { ok: false, reason: "This table isn't available offline. Reconnect to settle it." };
+      // 1.0.44 - a round from this till for this table got no answer: its bill on Breadee may be larger than here.
+      if (unansweredRoundFor(markScope, table.id)) return { ok: false, reason: UNANSWERED_ROUND_OFFLINE_REASON };
       const raw = tables.map.tables.find((t) => t.id === table.id) ?? table;
       const p = await getOperationalTableBill(input.offlineScope, raw);
+      // 1.0.44 - a split of this bill sent online without a confirmed answer may already be paid: a full payment
+      // now could take that part twice.
+      const paidUnknown = p.orders.some((o) => o.orderLocal == null && typeof o.orderId === "string" && o.orderId !== "" && hasSplitAttempt(markScope, o.orderId));
+      if (paidUnknown) return { ok: false, reason: SPLIT_UNANSWERED_REASON };
       // rc.10 — a bill already settled offline is CLOSED locally (absent from the projection), so a
       // second settle of it is impossible here; only the table's CURRENT active bill can be settled.
       if (p.bill.orders.length === 0) return { ok: false, reason: "This table has no open bill to settle." };
@@ -1591,7 +1649,7 @@ export function useDineInWorkspace(input: {
         exactAmount: pin.amount,
       };
     },
-    [input.offlineScope, input.currency, tables.map],
+    [input.offlineScope, input.currency, tables.map, markScope],
   );
 
   // --- Phase D: edit an already-SENT bill line (open, unpaid dine-in only) ----
@@ -1753,7 +1811,11 @@ export function useDineInWorkspace(input: {
           // 1.0.44 - a split of this bill sent online without a confirmed answer may already be paid. An offline leg
           // would be a second payment the server cannot recognise as the same one, so none is taken until it is known.
           if (po.orderId && hasSplitAttempt({ tenantId: pos.tenantId, branchId: pos.branch.id }, po.orderId)) {
-            setSplitError("A split payment for this bill was sent but no answer came back, so it may already be paid. Reconnect and check what is still open before taking another payment.");
+            setSplitError(SPLIT_UNANSWERED_REASON);
+            return;
+          }
+          if (unansweredRoundFor(markScope, selected.id)) {
+            setSplitError(UNANSWERED_ROUND_OFFLINE_REASON);
             return;
           }
           const allocs: { order_item_id?: string | null; line_local?: string | null; quantity: number }[] = [];
@@ -1913,7 +1975,7 @@ export function useDineInWorkspace(input: {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [splitState, tables, ctx, offlineCapture, input.currency, input.offlineScope, input.onPresentReceipt, input.shiftId, pos, selected, projectionSplit, bumpProj, serverPathLost],
+    [splitState, tables, ctx, offlineCapture, input.currency, input.offlineScope, input.onPresentReceipt, input.shiftId, pos, selected, projectionSplit, bumpProj, serverPathLost, markScope],
   );
 
   // Phase 2: a persisted REMOVAL or REDUCTION needs an audited reason; a plain
@@ -2963,6 +3025,7 @@ export function useDineInWorkspace(input: {
           refreshing={offlineCapture ? false : tables.refreshing || tables.billLoading}
           billChange={billChange}
           unanswered={unansweredRound}
+          held={unansweredMark !== null}
           lines={roundLines}
           selectedKey={input.cartSelectedKey}
           subtotal={roundSubtotal}
@@ -2987,7 +3050,7 @@ export function useDineInWorkspace(input: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       selected, tables.bill, tables.billLoading, tables.billError, tables.refreshing, offlineCapture, offlineBill, billChange,
-      roundLines, unansweredRound, input.cartSelectedKey, roundSubtotal, input.currency, roundBusy, submitGate,
+      roundLines, unansweredRound, unansweredMark, input.cartSelectedKey, roundSubtotal, input.currency, roundBusy, submitGate,
       sendRound, discardRound, requestLeaveAddItems,
       editSentGate.allowed, editingLineId, onEditSentQty, onRemoveSentLine, onEditSentModifiers, itemHasModifiers,
     ],

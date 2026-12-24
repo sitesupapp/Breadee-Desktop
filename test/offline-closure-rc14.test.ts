@@ -339,6 +339,7 @@ test("G4/G10 historical shift-less refusals are classified with an actionable ex
   // 1.0.38 — the wrapped gate is now the offline-capturable one (see offline-1038-movemerge); the
   // historical shift-less refusal still wraps Move AND Merge (1.0.38 WS-F: inside the unsynced-work hold).
   // 1.0.41 (F-OWN) — and, offline, inside the Server Off table-ownership hold (owned).
-  assert.match(dw, /move: (owned\()?(unsynced\()?historical\(offlineAware/);
-  assert.match(dw, /merge: (owned\()?(unsynced\()?historical\(offlineAware/);
+  // 1.0.44 — and, offline, inside the unanswered-round hold (answered).
+  assert.match(dw, /move: (answered\()?(owned\()?(unsynced\()?historical\(offlineAware/);
+  assert.match(dw, /merge: (answered\()?(owned\()?(unsynced\()?historical\(offlineAware/);
 });

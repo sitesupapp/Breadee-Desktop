@@ -274,7 +274,8 @@ test("K LOCAL SUCCESS RULE: re-tapping Pay / On Account on a REFUSED settle neve
 test("K summary-only bills fail closed for offline full payment / On Account (shift unprovable); split already refused", () => {
   const dw = src("src/screens/pos/DineInWorkspace.tsx");
   const i = dw.indexOf("const offlineSettleTarget");
-  const body = dw.slice(i, i + 3200);
+  // 1.0.44 — the whole function (it grew by the unanswered-round and unanswered-split refusals), not a fixed window.
+  const body = dw.slice(i, dw.indexOf("// --- Phase D: edit an already-SENT bill line", i));
   assert.match(body, /if \(p\.summaryOnly\) return \{ ok: false, reason: SUMMARY_ONLY_SETTLE_MESSAGE \}/);
   assert.ok(body.indexOf("SUMMARY_ONLY_SETTLE_MESSAGE") < body.indexOf("ok: true,"), "refused before any capture target is built");
   // 1.0.38 G3 (updated intentionally) — the target now also takes the cashier's discount (the amount pin).

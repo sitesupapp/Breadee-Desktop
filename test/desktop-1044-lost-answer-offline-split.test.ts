@@ -21,6 +21,8 @@ class MemStorage {
   setItem(k: string, v: string) { this.m.set(k, String(v)); }
   removeItem(k: string) { this.m.delete(k); }
   clear() { this.m.clear(); }
+  get length() { return this.m.size; }
+  key(i: number) { return [...this.m.keys()][i] ?? null; }
 }
 const storage = new MemStorage();
 (globalThis as unknown as { localStorage: MemStorage }).localStorage = storage;
@@ -28,6 +30,13 @@ const storage = new MemStorage();
 import { useCart } from "@/state/cart";
 import { buildRoundPayload } from "@/lib/pos/tableRounds";
 import { clearSplitAttempt, forgetSplitAttemptMemory, hasSplitAttempt, splitAttemptOpId } from "@/lib/pos/splitAttempt";
+import {
+  clearSeenUnansweredRounds,
+  clearUnansweredRound,
+  forgetUnansweredRoundMemory,
+  markUnansweredRound,
+  unansweredRoundFor,
+} from "@/lib/pos/unansweredRound";
 
 const read = (p: string) => readFileSync(p, "utf8").replace(/\r\n/g, "\n");
 const ONLINE = { online: true, shiftId: "sh1", branchId: "b1", table: { id: "TBL-9", name: "9" } } as never;
@@ -37,6 +46,7 @@ const FRIES = "22222222-2222-4222-8222-222222222222";
 beforeEach(() => {
   storage.clear();
   forgetSplitAttemptMemory();
+  forgetUnansweredRoundMemory();
   useCart.getState().reset();
 });
 
@@ -87,7 +97,8 @@ test("an offline split is refused while a split of that bill has no answer; allo
   const offline = ws.slice(ws.indexOf("// OFFLINE: CAPTURE a split leg"), ws.indexOf("// 1.0.38 (PERF R1) — re-check the shared store before the server path (nothing charged if lost)."));
   const gate = offline.indexOf("hasSplitAttempt({ tenantId: pos.tenantId, branchId: pos.branch.id }, po.orderId)");
   assert.ok(gate > 0 && gate < offline.indexOf("splitOperationalBillOffline("), "checked before any leg is captured");
-  assert.match(offline.slice(gate, gate + 400), /setSplitError\("A split payment for this bill was sent but no answer came back[\s\S]*return;/);
+  assert.match(offline.slice(gate, gate + 400), /setSplitError\(SPLIT_UNANSWERED_REASON\);\n\s+return;/);
+  assert.match(read("src/lib/pos/splitAttempt.ts"), /SPLIT_UNANSWERED_REASON =\n\s+"A split payment for this bill was sent but no answer came back, so it may already be paid\./);
   // The online path stores under the same scope and order id that the gate reads.
   assert.match(ws, /const attemptScope = \{ tenantId: pos\.tenantId, branchId: pos\.branch\.id \};/);
   assert.match(ws, /clientOpId: splitAttemptOpId\(attemptScope, \{\n\s+orderId: st\.order_id,/);
@@ -115,10 +126,77 @@ test("before Submit round, the panel shows the unanswered round, says a change t
   assert.equal(useCart.getState().roundChanged(), true);
 });
 
+test("the table mark: stored before sending, survives a restart and a discard, ends with Breadee's answer or a later map read", () => {
+  const SC = { tenantId: "t1", branchId: "b1" };
+  let now = 1000;
+  markUnansweredRound(SC, "TBL-9", "OP-1", { now: () => now });
+  assert.equal(unansweredRoundFor(SC, "TBL-9")?.opId, "OP-1");
+  forgetUnansweredRoundMemory(); // a restart: the cart is gone, the mark is not
+  assert.equal(unansweredRoundFor(SC, "TBL-9")?.opId, "OP-1");
+  assert.equal(unansweredRoundFor(SC, "TBL-8"), null, "another table is free");
+  assert.equal(unansweredRoundFor({ tenantId: "t1", branchId: "b2" }, "TBL-9"), null, "another unit is free");
+  clearUnansweredRound(SC, "TBL-9", "OP-OTHER"); // an answer to some other round does not end this one
+  assert.notEqual(unansweredRoundFor(SC, "TBL-9"), null);
+  // A map read that started BEFORE the mark shows nothing new; one that started after does, unless this till holds the round.
+  clearSeenUnansweredRounds(SC, 999, null);
+  assert.notEqual(unansweredRoundFor(SC, "TBL-9"), null);
+  clearSeenUnansweredRounds(SC, 1001, "TBL-9");
+  assert.notEqual(unansweredRoundFor(SC, "TBL-9"), null, "still held while the round waits in this till");
+  clearSeenUnansweredRounds(SC, 1001, null);
+  assert.equal(unansweredRoundFor(SC, "TBL-9"), null);
+  forgetUnansweredRoundMemory();
+  assert.equal(unansweredRoundFor(SC, "TBL-9"), null, "gone from disk too");
+  now = 2000;
+  markUnansweredRound(SC, "TBL-9", "OP-2", { now: () => now });
+  clearUnansweredRound(SC, "TBL-9", "OP-2"); // Breadee answered
+  assert.equal(unansweredRoundFor(SC, "TBL-9"), null);
+});
+
+test("offline, a held table refuses every capture: round, open, move, merge, full payment, On Account and split", () => {
+  const ws = read("src/screens/pos/DineInWorkspace.tsx");
+  const between = (a: string, b: string) => ws.slice(ws.indexOf(a), ws.indexOf(b, ws.indexOf(a)));
+  assert.match(ws, /const heldOffline = \(tableId: string \| null \| undefined\): boolean =>\n\s+!input\.online && !!tableId && unansweredRoundFor\(markScope, tableId\) !== null;/);
+  // open
+  assert.match(between("const openGate: Gate", "/** Lines currently buffered"), /if \(heldOffline\(selected\.id\)\) return \{ allowed: false, reason: UNANSWERED_ROUND_OFFLINE_REASON \};/);
+  // move and merge
+  const ops = between("const opGates = useMemo", "const offlineCapture =");
+  assert.match(ops, /move: answered\(/);
+  assert.match(ops, /merge: answered\(/);
+  // round: refused before any session, staging or capture
+  const offline = between("if (offlineCapture && input.offlineScope) {", "const before: TableBill");
+  const held = offline.indexOf("if (heldOffline(selected.id)) {");
+  assert.ok(held > 0 && held < offline.indexOf("offlineSessionForSelected()"));
+  // full payment and On Account share the settle target: refused before any amount is pinned
+  const target = between("const offlineSettleTarget = useCallback(", "// --- Phase D: edit an already-SENT bill line");
+  const t1 = target.indexOf("if (unansweredRoundFor(markScope, table.id)) return { ok: false, reason: UNANSWERED_ROUND_OFFLINE_REASON };");
+  const t2 = target.indexOf("if (paidUnknown) return { ok: false, reason: SPLIT_UNANSWERED_REASON };");
+  assert.ok(t1 > 0 && t2 > t1 && t2 < target.indexOf("offlineSettleAmount("), "held table and unanswered split both refused first");
+  assert.match(target, /hasSplitAttempt\(markScope, o\.orderId\)/);
+  // split leg
+  const split = between("// OFFLINE: CAPTURE a split leg", "splitOperationalBillOffline(");
+  assert.match(split, /if \(unansweredRoundFor\(markScope, selected\.id\)\) \{\n\s+setSplitError\(UNANSWERED_ROUND_OFFLINE_REASON\);\n\s+return;/);
+});
+
+test("online, the mark is set before the round leaves and ends with Breadee's answer; a round never built is not held", () => {
+  const ws = read("src/screens/pos/DineInWorkspace.tsx");
+  const online = ws.slice(ws.indexOf("const before: TableBill"), ws.indexOf("const queueExtra"));
+  const mark = online.indexOf("markUnansweredRound(markScope, selected.id, opId);");
+  assert.ok(mark > online.indexOf("beginRound(opId)") && mark < online.indexOf("await performRound("), "stored before the request");
+  assert.match(online, /clearBuffer: \(\) => \{\n\s+waiting = useCart\.getState\(\)\.completeRound\(submitted\);\n\s+clearUnansweredRound\(markScope, selected\.id, opId\);/);
+  assert.match(online, /const neverSent = !outcome\.steps\.includes\("build"\) && fresh;\n\s+if \(neverSent \|\| roundWasRefused\(outcome\.error\)\) \{\n\s+useCart\.getState\(\)\.roundRefused\(\);\n\s+clearUnansweredRound\(markScope, selected\.id, opId\);/);
+  assert.match(online, /const fresh = useCart\.getState\(\)\.attempt\?\.opId !== opId;\n\s+const submitted = useCart\.getState\(\)\.beginRound\(opId\);/);
+  // the map read that ends seen marks keeps the table whose round this till still holds
+  assert.match(ws, /clearSeenUnansweredRounds\(markScope, tables\.lastLoadedAt, held\);/);
+  assert.match(ws, /if \(!input\.online \|\| tables\.offline \|\| tables\.lastLoadedAt == null\) return;/);
+  // the panel says so even when the round itself is gone
+  assert.match(ws, /held=\{unansweredMark !== null\}/);
+  assert.match(read("src/components/pos/DineInRoundPanel.tsx"), /props\.held && !\(props\.unanswered && props\.unanswered\.lines\.length > 0\) &&/);
+});
+
 test("discarding a round that has no answer never claims nothing was sent", () => {
   const ws = read("src/screens/pos/DineInWorkspace.tsx");
   const discard = ws.slice(ws.indexOf("const discardRound = useCallback("), ws.indexOf("}, [toast]);", ws.indexOf("const discardRound = useCallback(")));
   assert.match(discard, /const unanswered = useCart\.getState\(\)\.attempt !== null;\n\s+cart\.reset\(\);/);
-  assert.match(discard, /unanswered\s+\? \{ tone: "warning", message: "Removed from this screen only"[\s\S]*may already be on the bill and in the kitchen/);
+  assert.match(discard, /unanswered\s+\? \{ tone: "warning", message: "Removed from this screen only"[\s\S]*may already be on the bill\. This till printed no kitchen ticket for it\. Offline this table stays on hold/);
   assert.match(discard, /: \{ tone: "info", message: "Round discarded", detail: "Nothing was sent to the kitchen\." \}/);
 });

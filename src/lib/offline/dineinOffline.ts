@@ -309,12 +309,7 @@ export async function sendRoundOffline(
   sessionId: string,
   /** rc.12 — the cashier's CURRENT shift. A pre-rc.12 session (no shift reference) is attached to it only
    *  when PROVABLY its own: the session was opened at/after this shift opened (same 5-D scope). */
-  opts: {
-    currentShift?: { id: string; openedAt: string | null } | null;
-    /** 1.0.44 - this same round went to Breadee under this id and no answer came back: keep the id, so a round
-     *  Breadee did take is recognised on sync instead of being added again. */
-    unansweredOpId?: string | null;
-  } = {},
+  opts: { currentShift?: { id: string; openedAt: string | null } | null } = {},
 ): Promise<DineDraft> {
   if (sendingSessions.has(sessionId)) {
     const existing = await localdb.dineDrafts.get(sessionId);
@@ -353,7 +348,7 @@ export async function sendRoundOffline(
       const lineIds = unsent.map((l) => l.line_id).sort();
       // Deterministic op-id: a double-tap Send (same session, same revision, same line set)
       // mints the SAME client_op_id → the server dedups rather than creating a second round.
-      const clientOpId = opts.unansweredOpId ?? deterministicUuid([d.local_session_id, String(d.draft_revision), ...lineIds]);
+      const clientOpId = deterministicUuid([d.local_session_id, String(d.draft_revision), ...lineIds]);
       const roundLocalId = nid();
       const opId = nid();
 
